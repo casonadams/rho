@@ -30,35 +30,28 @@ fn apply_model_env_overrides(config: &mut Config, get: &dyn Fn(&str) -> Option<S
     Ok(())
 }
 
+fn positive_env<T>(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Result<Option<T>>
+where
+    T: std::str::FromStr + Default + PartialEq,
+{
+    get(name).map(|val| parse_positive(name, &val)).transpose()
+}
+
 fn apply_context_env_overrides(config: &mut Config, get: &dyn Fn(&str) -> Option<String>) -> Result<()> {
-    if let Some(val) = get("AI_CONTEXT_LIMIT") {
-        config.context_limit = Some(parse_positive("AI_CONTEXT_LIMIT", &val)?);
-    }
-    if let Some(val) = get("AI_CONTEXT_WINDOW_MESSAGES") {
-        config.context_window_messages = parse_positive("AI_CONTEXT_WINDOW_MESSAGES", &val)?;
-    }
-    if let Some(val) = get("AI_COMPACTION_MAX_BYTES") {
-        config.compaction_max_bytes = parse_positive("AI_COMPACTION_MAX_BYTES", &val)?;
-    }
-    if let Some(val) = get("AI_RESERVE_TOKENS") {
-        config.reserve_tokens = parse_positive("AI_RESERVE_TOKENS", &val)?;
-    }
+    config.context_limit = positive_env(get, "AI_CONTEXT_LIMIT")?.or(config.context_limit);
+    config.context_window_messages =
+        positive_env(get, "AI_CONTEXT_WINDOW_MESSAGES")?.unwrap_or(config.context_window_messages);
+    config.compaction_max_bytes = positive_env(get, "AI_COMPACTION_MAX_BYTES")?.unwrap_or(config.compaction_max_bytes);
+    config.reserve_tokens = positive_env(get, "AI_RESERVE_TOKENS")?.unwrap_or(config.reserve_tokens);
     Ok(())
 }
 
 fn apply_token_env_overrides(config: &mut Config, get: &dyn Fn(&str) -> Option<String>) -> Result<()> {
-    if let Some(val) = get("AI_KEEP_RECENT_TOKENS") {
-        config.keep_recent_tokens = parse_positive("AI_KEEP_RECENT_TOKENS", &val)?;
-    }
-    if let Some(val) = get("AI_MAX_OUTPUT_TOKENS") {
-        config.max_output_tokens = Some(parse_positive("AI_MAX_OUTPUT_TOKENS", &val)?);
-    }
-    if let Some(val) = get("AI_MAX_TURNS") {
-        config.max_turns = parse_positive("AI_MAX_TURNS", &val)?;
-    }
-    if let Some(val) = get("AI_CONTEXT_INJECTION_MAX_TOKENS") {
-        config.context_injection_max_tokens = parse_positive("AI_CONTEXT_INJECTION_MAX_TOKENS", &val)?;
-    }
+    config.keep_recent_tokens = positive_env(get, "AI_KEEP_RECENT_TOKENS")?.unwrap_or(config.keep_recent_tokens);
+    config.max_output_tokens = positive_env(get, "AI_MAX_OUTPUT_TOKENS")?.or(config.max_output_tokens);
+    config.max_turns = positive_env(get, "AI_MAX_TURNS")?.unwrap_or(config.max_turns);
+    config.context_injection_max_tokens =
+        positive_env(get, "AI_CONTEXT_INJECTION_MAX_TOKENS")?.unwrap_or(config.context_injection_max_tokens);
     Ok(())
 }
 

@@ -1,7 +1,5 @@
 use std::borrow::Cow;
 
-use rho_harness_core::text::truncate_chars;
-
 /// Detects whether the content predominantly uses CRLF or LF; ties go to LF.
 pub(crate) fn detect_line_ending(content: &str) -> &'static str {
     let crlf = content.matches("\r\n").count();
@@ -34,13 +32,6 @@ fn has_isolated_lf(text: &str) -> bool {
         }
     }
     false
-}
-
-pub(crate) fn truncate_snippet(s: &str, max_chars: usize) -> String {
-    match truncate_chars(s, max_chars) {
-        (head, true) => format!("{head}..."),
-        (_, false) => s.to_string(),
-    }
 }
 
 /// Checks if `content` contains a sequence of lines that matches `old_text`

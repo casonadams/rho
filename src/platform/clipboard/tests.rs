@@ -7,14 +7,15 @@ fn test_clipboard_basic() {
     assert_eq!(get_text().unwrap(), Some("test".into()));
 }
 
-#[test]
-fn test_save_image_to_temp_png() {
-    let dummy = ClipboardImage {
+fn dummy_image() -> ClipboardImage {
+    ClipboardImage {
         width: 2,
         height: 2,
         bytes: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
-    };
-    let path = save_image_to_temp_png(&dummy).unwrap();
+    }
+}
+
+fn assert_saved_2x2_png(path: std::path::PathBuf) {
     let _cleanup = rho_test_support::RemoveOnDrop(path.clone());
     assert!(path.exists());
     let reader = image::ImageReader::open(&path).unwrap().decode().unwrap();
@@ -22,19 +23,14 @@ fn test_save_image_to_temp_png() {
     assert_eq!(reader.height(), 2);
 }
 
+#[test]
+fn test_save_image_to_temp_png() {
+    assert_saved_2x2_png(save_image_to_temp_png(&dummy_image()).unwrap());
+}
+
 #[tokio::test]
 async fn test_save_image_to_temp_png_async() {
-    let dummy = ClipboardImage {
-        width: 2,
-        height: 2,
-        bytes: vec![255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255],
-    };
-    let path = save_image_to_temp_png_async(&dummy).await.unwrap();
-    let _cleanup = rho_test_support::RemoveOnDrop(path.clone());
-    assert!(path.exists());
-    let reader = image::ImageReader::open(&path).unwrap().decode().unwrap();
-    assert_eq!(reader.width(), 2);
-    assert_eq!(reader.height(), 2);
+    assert_saved_2x2_png(save_image_to_temp_png_async(&dummy_image()).await.unwrap());
 }
 
 #[tokio::test]

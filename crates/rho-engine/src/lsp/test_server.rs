@@ -18,12 +18,17 @@ use tokio::io::BufReader;
 mod queries;
 
 pub fn project() -> (TestDir, PathBuf) {
+    let dir = rust_project("fn ok() {}\n");
+    let lib = dir.as_ref().join("src/lib.rs");
+    (dir, lib)
+}
+
+pub fn rust_project(lib_source: &str) -> TestDir {
     let dir = TestDir::new();
     std::fs::write(dir.as_ref().join("Cargo.toml"), "").unwrap();
     std::fs::create_dir(dir.as_ref().join("src")).unwrap();
-    let lib = dir.as_ref().join("src/lib.rs");
-    std::fs::write(&lib, "fn ok() {}\n").unwrap();
-    (dir, lib)
+    std::fs::write(dir.as_ref().join("src/lib.rs"), lib_source).unwrap();
+    dir
 }
 
 #[derive(Clone, Copy, Default)]
@@ -77,6 +82,17 @@ pub struct FakeLauncher {
     /// The method and params of each `initialize`, `workspace/didChangeWatchedFiles`, `textDocument/didSave`,
     /// `textDocument/codeAction` and `textDocument/formatting` the server received.
     pub params: Arc<Mutex<Vec<(String, Value)>>>,
+}
+
+impl FakeLauncher {
+    pub fn params_for(&self, method: &str) -> Vec<Value> {
+        let params = self.params.lock().unwrap();
+        params
+            .iter()
+            .filter(|(name, _)| name == method)
+            .map(|(_, params)| params.clone())
+            .collect()
+    }
 }
 
 /// Polls `condition` every 10ms of (virtual) time and fails the test if it stays false for 30 seconds.

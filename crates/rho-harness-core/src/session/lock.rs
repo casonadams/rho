@@ -196,10 +196,13 @@ fn is_file_at(_file: &File, _path: &Path) -> io::Result<bool> {
 mod tests {
     use super::{Claim, claim_current, remove_unless_claimed};
     use crate::session::SessionManager;
-    use crate::session::tests::{LEGACY_V2_ID, LEGACY_V2_SESSION};
+    use crate::session::tests::{
+        LEGACY_V2_ID, LEGACY_V2_SESSION, append_malformed_record, released_session, write_session_file,
+    };
     use std::fs::{OpenOptions, TryLockError};
     use std::path::Path;
     use std::sync::Arc;
+    use test_case::test_case;
 
     #[tokio::test]
     async fn session_lock_is_exclusive_across_openers_and_shared_in_process() {
@@ -208,7 +211,7 @@ mod tests {
         let session_id = owner.session_id.clone();
         let path = owner.file_path.clone();
 
-        let external = OpenOptions::new().read(true).append(true).open(&path).unwrap();
+        let external = external_handle(&path);
         assert!(matches!(external.try_lock(), Err(TryLockError::WouldBlock)));
         let sharing = SessionManager::new_async(&dir, Some(&session_id)).await;
         assert!(sharing.is_ok());
@@ -217,25 +220,17 @@ mod tests {
         assert!(external.try_lock().is_ok());
         drop(external);
 
-        let holder = OpenOptions::new().read(true).append(true).open(&path).unwrap();
+        let holder = external_handle(&path);
         holder.try_lock().unwrap();
         assert!(SessionManager::new_async(&dir, Some(&session_id)).await.is_err());
         drop(holder);
         assert!(SessionManager::new_async(&dir, Some(&session_id)).await.is_ok());
     }
 
-    fn append_malformed_record(path: &std::path::Path) {
-        use std::io::Write;
-        let mut file = OpenOptions::new().append(true).open(path).unwrap();
-        file.write_all(b"{malformed}\n").unwrap();
-    }
-
     #[test]
     fn resuming_a_session_locked_elsewhere_is_refused_before_its_file_is_parsed() {
         let dir = crate::test_support::temp_dir();
-        let owner = SessionManager::new(&dir, None).unwrap();
-        let (session_id, path) = (owner.session_id.clone(), owner.file_path.clone());
-        drop(owner);
+        let (session_id, path) = released_session(&dir);
         append_malformed_record(&path);
         let other_process = external_handle(&path);
         other_process.try_lock().unwrap();
@@ -275,8 +270,7 @@ mod tests {
     fn upgraded_legacy_session_with_stale_handle(
         dir: &std::path::Path,
     ) -> (SessionManager, std::path::PathBuf, std::fs::File) {
-        let path = dir.join(format!("{LEGACY_V2_ID}.jsonl"));
-        std::fs::write(&path, LEGACY_V2_SESSION).unwrap();
+        let path = write_session_file(dir, LEGACY_V2_ID, LEGACY_V2_SESSION);
         let opened_before_upgrade = external_handle(&path);
         let upgrader = SessionManager::new(dir, Some(LEGACY_V2_ID)).unwrap();
         (upgrader, path, opened_before_upgrade)
@@ -322,29 +316,26 @@ mod tests {
         ArcClone,
     }
 
-    const KEEPERS: [Keeper; 2] = [Keeper::SharedManager, Keeper::ArcClone];
+    #[test_case(Keeper::SharedManager; "shared manager")]
+    #[test_case(Keeper::ArcClone; "arc clone")]
+    fn session_lock_stays_held_while_a_keeper_lives(keeper: Keeper) {
+        let dir = crate::test_support::temp_dir();
+        let owner = SessionManager::new(&dir, None).unwrap();
+        let session_id = owner.session_id.clone();
+        let path = owner.file_path.clone();
+        let (manager, lock) = match keeper {
+            Keeper::SharedManager => (Some(SessionManager::new(&dir, Some(&session_id)).unwrap()), None),
+            Keeper::ArcClone => (None, Some(owner._session_lock.clone())),
+        };
+        let external = external_handle(&path);
 
-    #[test]
-    fn session_lock_stays_held_while_a_keeper_lives() {
-        for keeper in KEEPERS {
-            let dir = crate::test_support::temp_dir();
-            let owner = SessionManager::new(&dir, None).unwrap();
-            let session_id = owner.session_id.clone();
-            let path = owner.file_path.clone();
-            let (manager, lock) = match keeper {
-                Keeper::SharedManager => (Some(SessionManager::new(&dir, Some(&session_id)).unwrap()), None),
-                Keeper::ArcClone => (None, Some(owner._session_lock.clone())),
-            };
-            let external = external_handle(&path);
-
-            drop(owner);
-            assert!(
-                matches!(external.try_lock(), Err(TryLockError::WouldBlock)),
-                "{keeper:?}"
-            );
-            drop(manager);
-            drop(lock);
-            assert!(external.try_lock().is_ok(), "{keeper:?}");
-        }
+        drop(owner);
+        assert!(
+            matches!(external.try_lock(), Err(TryLockError::WouldBlock)),
+            "{keeper:?}"
+        );
+        drop(manager);
+        drop(lock);
+        assert!(external.try_lock().is_ok(), "{keeper:?}");
     }
 }

@@ -3,7 +3,8 @@ use std::time::{Duration, Instant};
 use super::super::batch::LiveBatch;
 use super::super::modal::{open_model_selector, open_tree_selector};
 use super::super::navigation::{
-    ModelCycleContext, copy_last_message, cycle_model, cycle_thinking_level, paste_clipboard_async,
+    ModelCycleContext, clear_editor_draft, copy_last_message, cycle_model, cycle_thinking_level, paste_clipboard_async,
+    toggle_hide_thinking, toggle_tools_expanded,
 };
 use crate::engine::AgentEngine;
 use crate::error::Result;
@@ -31,13 +32,6 @@ async fn cycle_model_by(
     batch.flush(ctx.controller, true)
 }
 
-fn clear_input(ctx: &mut IdleShortcutContext<'_, '_, '_, impl TerminalBackend>) -> Result<()> {
-    ctx.controller.state_mut().autocomplete.close();
-    ctx.controller.state_mut().editor_mut().set_text("");
-    ctx.controller.redraw()?;
-    Ok(())
-}
-
 async fn maybe_open_tree_on_double_escape(
     ctx: &mut IdleShortcutContext<'_, '_, '_, impl TerminalBackend>,
     now: Instant,
@@ -61,7 +55,8 @@ async fn handle_clear_or_cancel(
     is_cancel: bool,
 ) -> Result<()> {
     let was_empty = ctx.controller.state().editor().text().is_empty();
-    clear_input(ctx)?;
+    clear_editor_draft(ctx.controller);
+    ctx.controller.redraw()?;
     if is_cancel {
         if was_empty {
             maybe_open_tree_on_double_escape(ctx, Instant::now()).await?;
@@ -69,22 +64,6 @@ async fn handle_clear_or_cancel(
             *ctx.last_escape_time = None;
         }
     }
-    Ok(())
-}
-
-fn toggle_tools(controller: &mut TerminalController<impl TerminalBackend>) -> Result<()> {
-    let expanded = !controller.tools_expanded();
-    let state = if expanded { "expanded" } else { "collapsed" };
-    controller.set_system_message(format!("Tool output: {state}"));
-    controller.set_tools_expanded(expanded)?;
-    Ok(())
-}
-
-fn toggle_thinking(controller: &mut TerminalController<impl TerminalBackend>) -> Result<()> {
-    let hidden = !controller.hide_thinking();
-    let state = if hidden { "hidden" } else { "visible" };
-    controller.set_system_message(format!("Thinking blocks: {state}"));
-    controller.set_hide_thinking(hidden)?;
     Ok(())
 }
 
@@ -133,8 +112,8 @@ async fn handle_ui_toggle_or_selector(
     action: &InputAction,
 ) -> Result<bool> {
     match action {
-        InputAction::ToggleExpandTools => toggle_tools(ctx.controller)?,
-        InputAction::ThinkingToggle => toggle_thinking(ctx.controller)?,
+        InputAction::ToggleExpandTools => toggle_tools_expanded(ctx.controller)?,
+        InputAction::ThinkingToggle => toggle_hide_thinking(ctx.controller)?,
         InputAction::ModelSelect => {
             open_model_selector(ctx.session, ctx.controller);
             ctx.controller.redraw()?;

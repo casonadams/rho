@@ -38,6 +38,14 @@ pub fn replace_atomic(
     result
 }
 
+pub(crate) fn read_to_string_if_exists(path: &Path) -> io::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(content) => Ok(Some(content)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 /// Async wrapper that keeps the blocking filesystem work off the runtime threads.
 pub async fn write_atomic_async(path: &Path, contents: Vec<u8>, mode: u32) -> io::Result<()> {
     let path = path.to_path_buf();

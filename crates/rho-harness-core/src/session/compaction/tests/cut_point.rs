@@ -1,5 +1,6 @@
-use crate::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, ToolResult, UserContent};
+use crate::model::{ChatMessage, ToolResult, UserContent};
 use crate::session::tree::{TreeNodeData, TreeNodeKind};
+use crate::test_support::{assistant_with, tool_call};
 use crate::tokens::{find_node_token_cut_point, find_token_cut_point};
 
 #[test]
@@ -8,13 +9,11 @@ fn test_find_token_cut_point_preserves_atomic_tool_pairs() {
         ChatMessage::user("Turn 1 user request"),
         ChatMessage::assistant("Turn 1 assistant response"),
         ChatMessage::user("Turn 2 user request"),
-        ChatMessage::Assistant {
-            id: None,
-            content: vec![AssistantContent::ToolCall(ToolCall::new(
-                "c1",
-                ToolFunction::new("read", serde_json::json!({"path": "src/main.rs"})),
-            ))],
-        },
+        assistant_with(vec![tool_call(
+            "c1",
+            "read",
+            serde_json::json!({"path": "src/main.rs"}),
+        )]),
         ChatMessage::User {
             content: vec![UserContent::ToolResult(ToolResult::new("c1", "read", "fn main() {}"))],
         },

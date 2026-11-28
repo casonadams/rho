@@ -1,12 +1,14 @@
 use super::*;
 use crate::tools::types::ToolResult;
 use std::path::Path;
+use test_case::test_case;
 
 #[test]
 fn schema_lists_path_before_edits_so_the_card_can_number_lines_while_edits_stream() {
-    let schema = crate::tools::types::generated_schema::<EditArgs>();
-    let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["path", "edits"]);
+    assert_eq!(
+        crate::test_support::schema_property_order::<EditArgs>(),
+        ["path", "edits"]
+    );
 }
 
 fn fixture(label: &str) -> crate::test_support::TestDir {
@@ -60,38 +62,6 @@ const EXTERNAL_CASE: SuccessCase = SuccessCase {
     expected: "modified external line\n",
 };
 
-struct FailureCase {
-    name: &'static str,
-    initial: &'static str,
-    old_text: &'static str,
-    expected: &'static [&'static str],
-    unexpected: &'static [&'static str],
-}
-
-const FAILURE_CASES: &[FailureCase] = &[
-    FailureCase {
-        name: "duplicate match",
-        initial: "foo bar foo baz\n",
-        old_text: "foo",
-        expected: &["found 2 times", "Provide more surrounding context"],
-        unexpected: &[],
-    },
-    FailureCase {
-        name: "whitespace hint",
-        initial: "    fn calculate() {\n        let x = 1;\n    }\n",
-        old_text: "  fn calculate() {\n    let x = 1;\n  }",
-        expected: &["oldText not found", "different whitespace or indentation"],
-        unexpected: &[],
-    },
-    FailureCase {
-        name: "missing match",
-        initial: "hello world\n",
-        old_text: "not_present",
-        expected: &["oldText not found"],
-        unexpected: &["different whitespace or indentation"],
-    },
-];
-
 async fn assert_edit_applies(workspace: &Path, file: &Path, case: &SuccessCase) {
     tokio::fs::write(file, case.initial).await.unwrap();
 
@@ -109,24 +79,26 @@ async fn test_edit_applies_replacements() {
     }
 }
 
+#[test_case("foo bar foo baz\n", "foo", &["found 2 times", "Provide more surrounding context"], &[]; "duplicate match")]
+#[test_case(
+    "    fn calculate() {\n        let x = 1;\n    }\n",
+    "  fn calculate() {\n    let x = 1;\n  }",
+    &["oldText not found", "different whitespace or indentation"],
+    &[];
+    "whitespace hint"
+)]
+#[test_case("hello world\n", "not_present", &["oldText not found"], &["different whitespace or indentation"]; "missing match")]
 #[tokio::test]
-async fn test_edit_failures_leave_file_unchanged() {
-    for case in FAILURE_CASES {
-        let dir = fixture("failure");
-        let file = dir.join("sample.txt");
-        tokio::fs::write(&file, case.initial).await.unwrap();
+async fn test_edit_failures_leave_file_unchanged(initial: &str, old_text: &str, contains: &[&str], absent: &[&str]) {
+    let dir = fixture("failure");
+    let file = dir.join("sample.txt");
+    tokio::fs::write(&file, initial).await.unwrap();
 
-        let res = edit_file(&dir, &file, case.old_text, "replacement").await;
+    let res = edit_file(&dir, &file, old_text, "replacement").await;
 
-        assert!(res.is_error, "{}", case.name);
-        for needle in case.expected {
-            assert!(res.content.contains(needle), "{}: missing {needle:?}", case.name);
-        }
-        for needle in case.unexpected {
-            assert!(!res.content.contains(needle), "{}: unexpected {needle:?}", case.name);
-        }
-        assert_eq!(read_disk(&file).await, case.initial, "{}", case.name);
-    }
+    assert!(res.is_error, "{}", res.content);
+    rho_test_support::assert_mentions(&res.content, contains, absent);
+    assert_eq!(read_disk(&file).await, initial);
 }
 
 #[tokio::test]

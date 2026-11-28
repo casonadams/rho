@@ -58,6 +58,11 @@ pub fn parse_tool_arguments(raw: &str) -> serde_json::Value {
     serde_json::from_str(raw).unwrap_or_else(|_| serde_json::json!({ "raw": raw }))
 }
 
+pub fn streamed_tool_call(id: String, name: String, raw_args: &str) -> ModelStreamEvent {
+    let function = rho_harness_core::model::ToolFunction::new(name, parse_tool_arguments(raw_args));
+    ModelStreamEvent::ToolCall(ToolCall::new(id, function))
+}
+
 #[cfg(test)]
 impl ModelCompletionRequest {
     /// What the request asked: a one-shot completion's prompt, or the user text a turn ends with

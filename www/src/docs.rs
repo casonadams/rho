@@ -6,6 +6,24 @@ use crate::route::Route;
 const REPO_BLOB: &str = "https://github.com/casonadams/rho/blob/main/";
 const REPO_TREE: &str = "https://github.com/casonadams/rho/tree/main/";
 
+struct DocFile {
+    slug: &'static str,
+    title: &'static str,
+    source_path: &'static str,
+    markdown: &'static str,
+}
+
+macro_rules! doc_file {
+    ($slug:literal, $title:literal, $source_path:literal) => {
+        DocFile {
+            slug: $slug,
+            title: $title,
+            source_path: $source_path,
+            markdown: include_str!(concat!("../../", $source_path)),
+        }
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Doc {
     Overview,
@@ -28,53 +46,33 @@ impl Doc {
         Doc::Shortcuts,
     ];
 
-    pub fn slug(self) -> &'static str {
+    fn file(self) -> DocFile {
         match self {
-            Doc::Overview => "overview",
-            Doc::Configuration => "configuration",
-            Doc::Ui => "ui",
-            Doc::Shortcuts => "shortcuts",
-            Doc::Workflows => "workflows",
-            Doc::Permissions => "permissions",
-            Doc::McpAndHooks => "mcp-and-hooks",
+            Doc::Overview => doc_file!("overview", "Overview", "README.md"),
+            Doc::Configuration => doc_file!("configuration", "Providers & configuration", "docs/configuration.md"),
+            Doc::Ui => doc_file!("ui", "Interface & styling", "docs/ui.md"),
+            Doc::Shortcuts => doc_file!("shortcuts", "Keyboard shortcuts", "docs/shortcuts.md"),
+            Doc::Workflows => doc_file!("workflows", "Workflows", "docs/workflows.md"),
+            Doc::Permissions => doc_file!("permissions", "Permissions & privacy", "docs/permissions.md"),
+            Doc::McpAndHooks => doc_file!("mcp-and-hooks", "MCP & hooks", "docs/mcp-and-hooks.md"),
         }
     }
 
+    pub fn slug(self) -> &'static str {
+        self.file().slug
+    }
+
     pub fn title(self) -> &'static str {
-        match self {
-            Doc::Overview => "Overview",
-            Doc::Configuration => "Providers & configuration",
-            Doc::Ui => "Interface & styling",
-            Doc::Shortcuts => "Keyboard shortcuts",
-            Doc::Workflows => "Workflows",
-            Doc::Permissions => "Permissions & privacy",
-            Doc::McpAndHooks => "MCP & hooks",
-        }
+        self.file().title
     }
 
     /// The file's path in the repository.
     pub fn source_path(self) -> &'static str {
-        match self {
-            Doc::Overview => "README.md",
-            Doc::Configuration => "docs/configuration.md",
-            Doc::Ui => "docs/ui.md",
-            Doc::Shortcuts => "docs/shortcuts.md",
-            Doc::Workflows => "docs/workflows.md",
-            Doc::Permissions => "docs/permissions.md",
-            Doc::McpAndHooks => "docs/mcp-and-hooks.md",
-        }
+        self.file().source_path
     }
 
     pub fn markdown(self) -> &'static str {
-        match self {
-            Doc::Overview => include_str!("../../README.md"),
-            Doc::Configuration => include_str!("../../docs/configuration.md"),
-            Doc::Ui => include_str!("../../docs/ui.md"),
-            Doc::Shortcuts => include_str!("../../docs/shortcuts.md"),
-            Doc::Workflows => include_str!("../../docs/workflows.md"),
-            Doc::Permissions => include_str!("../../docs/permissions.md"),
-            Doc::McpAndHooks => include_str!("../../docs/mcp-and-hooks.md"),
-        }
+        self.file().markdown
     }
 
     pub fn from_slug(slug: &str) -> Option<Doc> {

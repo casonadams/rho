@@ -40,22 +40,23 @@ impl ScriptedModel {
         })
     }
 
-    fn prompts_starting_with(&self, prefix: &str) -> Vec<String> {
+    fn requests_starting_with(&self, prefix: &str) -> Vec<(String, String)> {
         let requests = self.requests.lock().unwrap();
         requests
             .iter()
             .filter(|(_, p)| p.starts_with(prefix))
-            .map(|(_, p)| p.clone())
+            .cloned()
             .collect()
     }
 
+    fn prompts_starting_with(&self, prefix: &str) -> Vec<String> {
+        let requests = self.requests_starting_with(prefix);
+        requests.into_iter().map(|(_, prompt)| prompt).collect()
+    }
+
     fn preamble_for(&self, prefix: &str) -> String {
-        let requests = self.requests.lock().unwrap();
-        requests
-            .iter()
-            .find(|(_, p)| p.starts_with(prefix))
-            .map(|(pre, _)| pre.clone())
-            .unwrap()
+        let requests = self.requests_starting_with(prefix);
+        requests.into_iter().next().unwrap().0
     }
 
     fn reply(&self, prompt: &str) -> String {
@@ -154,9 +155,7 @@ impl Fixture {
     fn new(validate_replies: &[&str], files: &[(&str, &str)]) -> Self {
         let dir = crate::test_support::TestDir::new();
         for (path, text) in files {
-            let path = dir.join(".agents/workflows").join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            crate::test_support::write_file(&dir.join(".agents/workflows").join(path), text);
         }
         Self {
             dir,
@@ -191,6 +190,11 @@ impl Fixture {
             .collect();
         self.runner().run(name, inputs).await
     }
+}
+
+fn assert_ok_report_contains(run: &WorkflowRun, expected: &[&str]) {
+    assert!(run.ok, "{}", run.report);
+    rho_test_support::assert_mentions(&run.report, expected, &[]);
 }
 
 const TEMPLATED: &str = r#"
@@ -245,9 +249,7 @@ async fn a_worktree_that_cannot_be_committed_keeps_the_answer_and_warns_in_the_r
 
     let run = fx.runner_with(subagents, None).run("wipe", BTreeMap::new()).await;
 
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("done"), "{}", run.report);
-    assert!(run.report.contains("worktree could not be committed"), "{}", run.report);
+    assert_ok_report_contains(&run, &["done", "worktree could not be committed"]);
 }
 
 #[tokio::test]
@@ -255,11 +257,15 @@ async fn each_result_sets_what_each_item_yields_and_text_outputs_print_as_paragr
     let fx = Fixture::new(&[], &[("yielding.xml", EACH_RESULT)]);
     let run = fx.run("yielding", &[]).await;
 
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("\"output\": \"note-a\""), "{}", run.report);
-    assert!(run.report.contains("\"output\": \"mark-b\""), "{}", run.report);
-    assert!(run.report.contains("\"count\": 2"), "{}", run.report);
-    assert!(run.report.contains("\ntext:\n"), "{}", run.report);
+    assert_ok_report_contains(
+        &run,
+        &[
+            "\"output\": \"note-a\"",
+            "\"output\": \"mark-b\"",
+            "\"count\": 2",
+            "\ntext:\n",
+        ],
+    );
     assert!(!run.report.contains("\"text\""), "{}", run.report);
     assert_eq!(run.summary, None);
 }
@@ -379,12 +385,12 @@ async fn loops_until_clean_feeding_failures_and_history_into_later_passes() {
     let fx = Fixture::new(&[FOUND, CLEAN], &[("loop.xml", LOOP)]);
     let run = fx.run("loop", &[]).await;
 
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("Workflow `loop` completed."), "{}", run.report);
-    assert!(
-        run.report.contains("✓ loop › round — 2 pass(es), stopped: while"),
-        "{}",
-        run.report
+    assert_ok_report_contains(
+        &run,
+        &[
+            "Workflow `loop` completed.",
+            "✓ loop › round — 2 pass(es), stopped: while",
+        ],
     );
     assert!(
         run.report
@@ -457,12 +463,7 @@ async fn loops_until_clean_feeding_failures_and_history_into_later_passes() {
 async fn stops_a_loop_when_its_value_stops_changing() {
     let fx = Fixture::new(&[FOUND], &[("loop.xml", LOOP)]);
     let run = fx.run("loop", &[]).await;
-    assert!(run.ok, "{}", run.report);
-    assert!(
-        run.report.contains("✓ loop › round — 2 pass(es), stopped: unchanged"),
-        "{}",
-        run.report
-    );
+    assert_ok_report_contains(&run, &["✓ loop › round — 2 pass(es), stopped: unchanged"]);
 }
 
 #[tokio::test]
@@ -590,11 +591,15 @@ async fn blocks_and_calls_compose_without_any_agent() {
     let fix = r#"<workflow name="fix"><input name="what"/><run id="r" cmd="printf '[&quot;fixed-{{what}}&quot;]'" output="json"/><output name="items" value="{{r.json}}"/></workflow>"#;
     let fx = Fixture::new(&[CLEAN], &[("compose/workflow.xml", main), ("compose/fix.xml", fix)]);
     let run = fx.run("compose", &[]).await;
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("\"route\": \"bug\""), "{}", run.report);
-    assert!(run.report.contains("\"n\": 2"), "{}", run.report);
-    assert!(run.report.contains("\"output\": \"fixed-bug\""), "{}", run.report);
-    assert!(run.report.contains("\"skipped\": null"), "{}", run.report);
+    assert_ok_report_contains(
+        &run,
+        &[
+            "\"route\": \"bug\"",
+            "\"n\": 2",
+            "\"output\": \"fixed-bug\"",
+            "\"skipped\": null",
+        ],
+    );
     assert!(!run.report.contains("wrong"), "{}", run.report);
     assert!(fx.model.requests.lock().unwrap().is_empty());
 }
@@ -661,8 +666,7 @@ async fn structured_data_from_complete_task_is_the_json_value_without_parsing_te
     let fx = Fixture::new(&[CLEAN], &[("structured.xml", STRUCTURED)]);
     let run = fx.run("structured", &[]).await;
 
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("\"answer\": 42"), "{}", run.report);
+    assert_ok_report_contains(&run, &["\"answer\": 42"]);
 }
 
 #[tokio::test]
@@ -998,7 +1002,5 @@ async fn steps_in_a_choose_branch_that_is_not_taken_read_as_empty() {
     let fx = Fixture::new(&["unused"], &[("stale.xml", CHOOSE_STALE)]);
     let run = fx.run("stale", &[]).await;
 
-    assert!(run.ok, "{}", run.report);
-    assert!(run.report.contains("seen-[]"), "{}", run.report);
-    assert!(run.report.contains("\"history\": 1"), "{}", run.report);
+    assert_ok_report_contains(&run, &["seen-[]", "\"history\": 1"]);
 }

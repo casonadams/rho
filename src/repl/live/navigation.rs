@@ -3,9 +3,11 @@ use std::collections::HashMap;
 use crate::engine::AgentEngine;
 use crate::repl::ReplSession;
 use crate::repl::interactive::{CompletionSet, InteractiveHistory};
+use crate::repl::live::autocomplete::update_autocomplete_state;
+use crate::repl::live::batch::LiveBatch;
 use crate::repl::model_switch::{next_listed_route, print_session_model, report_model_update, switch_session_model};
 use crate::ui::interactive::{
-    Activity, InteractiveState, TerminalBackend, TerminalController, ToolItem, TranscriptItem,
+    Activity, InteractiveState, TerminalBackend, TerminalController, ToolItem, TranscriptItem, UiAction,
 };
 use rho_harness_core::thinking::ThinkingLevel;
 
@@ -35,6 +37,53 @@ pub async fn paste_clipboard_async<B: TerminalBackend>(
     {
         controller.state_mut().editor_mut().handle_paste(&text);
     }
+}
+
+pub fn paste_text<B: TerminalBackend>(
+    controller: &mut TerminalController<B>,
+    batch: &mut LiveBatch,
+    text: String,
+    completions: &CompletionSet,
+) -> crate::error::Result<()> {
+    if !crate::repl::live::modal::handle_modal_paste(controller, &text) {
+        controller.state_mut().apply(UiAction::Paste(text));
+        update_autocomplete_state(controller, completions);
+    }
+    batch.flush(controller, true)
+}
+
+pub fn dequeue_into_editor<B: TerminalBackend>(
+    controller: &mut TerminalController<B>,
+    batch: &mut LiveBatch,
+) -> crate::error::Result<()> {
+    let queued = controller.state_mut().dequeue_all();
+    if !queued.is_empty() {
+        let text = queued.into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n");
+        controller.state_mut().editor_mut().set_text(&text);
+        batch.flush(controller, true)?;
+    }
+    Ok(())
+}
+
+pub fn clear_editor_draft<B: TerminalBackend>(controller: &mut TerminalController<B>) {
+    controller.state_mut().autocomplete.close();
+    controller.state_mut().editor_mut().set_text("");
+}
+
+pub fn toggle_tools_expanded<B: TerminalBackend>(controller: &mut TerminalController<B>) -> crate::error::Result<()> {
+    let expanded = !controller.tools_expanded();
+    let state = if expanded { "expanded" } else { "collapsed" };
+    controller.set_system_message(format!("Tool output: {state}"));
+    controller.set_tools_expanded(expanded)?;
+    Ok(())
+}
+
+pub fn toggle_hide_thinking<B: TerminalBackend>(controller: &mut TerminalController<B>) -> crate::error::Result<()> {
+    let hidden = !controller.hide_thinking();
+    let state = if hidden { "hidden" } else { "visible" };
+    controller.set_system_message(format!("Thinking blocks: {state}"));
+    controller.set_hide_thinking(hidden)?;
+    Ok(())
 }
 
 fn cached_hostname() -> Option<String> {

@@ -137,30 +137,24 @@ mod tests {
         assert_eq!(platform.target_triple(), expected_triple);
     }
 
-    #[test]
-    fn test_match_platform_asset_exact_triple() {
+    #[test_case(
+        &[
+            "rho-v1.0.0-x86_64-apple-darwin.tar.gz",
+            "rho-v1.0.0-aarch64-apple-darwin.tar.gz",
+            "rho-v1.0.0-x86_64-unknown-linux-gnu.tar.gz",
+        ],
+        "rho-v1.0.0-aarch64-apple-darwin.tar.gz";
+        "exact triple"
+    )]
+    #[test_case(&["rho-darwin-x64.zip", "RHO-DARWIN-ARM64.zip"], "RHO-DARWIN-ARM64.zip"; "fallback hints")]
+    fn test_match_platform_asset_picks_the_macos_arm64_asset(assets: &[&str], expected: &str) {
         let platform = Platform {
             arch: Arch::Aarch64,
             os: Os::Macos,
         };
-        let assets = vec![
-            "rho-v1.0.0-x86_64-apple-darwin.tar.gz".to_string(),
-            "rho-v1.0.0-aarch64-apple-darwin.tar.gz".to_string(),
-            "rho-v1.0.0-x86_64-unknown-linux-gnu.tar.gz".to_string(),
-        ];
+        let assets: Vec<String> = assets.iter().map(|asset| asset.to_string()).collect();
         let matched = match_platform_asset(&platform, &assets).unwrap();
-        assert_eq!(matched, "rho-v1.0.0-aarch64-apple-darwin.tar.gz");
-    }
-
-    #[test]
-    fn test_match_platform_asset_fallback_hints() {
-        let platform = Platform {
-            arch: Arch::Aarch64,
-            os: Os::Macos,
-        };
-        let assets = vec!["rho-darwin-x64.zip".to_string(), "RHO-DARWIN-ARM64.zip".to_string()];
-        let matched = match_platform_asset(&platform, &assets).unwrap();
-        assert_eq!(matched, "RHO-DARWIN-ARM64.zip");
+        assert_eq!(matched, expected);
     }
 
     #[test]

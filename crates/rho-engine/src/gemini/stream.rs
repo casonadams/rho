@@ -91,20 +91,20 @@ mod tests {
 
     #[tokio::test]
     async fn stream_closed_before_finish_reason_is_a_network_error() {
-        let events = collect_body(&[r#"{"candidates":[{"content":{"parts":[{"text":"cut off"}]}}]}"#]).await;
-        assert!(matches!(&events[0], Ok(ModelStreamEvent::Text(t)) if t == "cut off"));
-        assert!(matches!(events.last(), Some(Err(AppError::Network(_)))), "{events:?}");
+        crate::provider::sse::assert_cut_off_stream_fails(
+            sse_parser(),
+            r#"{"candidates":[{"content":{"parts":[{"text":"cut off"}]}}]}"#,
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn stream_closed_after_finish_reason_is_complete() {
-        let events =
-            collect_body(&[r#"{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}"#]).await;
-        assert!(events.iter().all(Result::is_ok), "{events:?}");
-        assert!(matches!(
-            events.last(),
-            Some(Ok(ModelStreamEvent::Finish(FinishReason::Stop)))
-        ));
+        crate::provider::sse::assert_stopped_stream_completes(
+            sse_parser(),
+            r#"{"candidates":[{"content":{"parts":[{"text":"hi"}]},"finishReason":"STOP"}]}"#,
+        )
+        .await;
     }
 
     #[tokio::test]

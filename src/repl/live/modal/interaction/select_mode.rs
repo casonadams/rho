@@ -1,11 +1,10 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::super::ModalKeyResult;
+use super::super::{ModalKeyResult, clear_active_filter, with_active_modal_scroll};
 use super::types::{PendingModal, prompt_label_for};
 use crate::error::Result;
 use crate::ui::interactive::{
     InputAction, InteractionResponse, ModalState, OptionLayout, TerminalBackend, TerminalController, UiAction, map_key,
-    modal_body_max_scroll,
 };
 
 fn captures_typing<B: TerminalBackend>(controller: &TerminalController<B>) -> bool {
@@ -33,45 +32,42 @@ fn is_horizontal<B: TerminalBackend>(controller: &TerminalController<B>) -> bool
         .is_some_and(|m| m.option_layout == OptionLayout::Horizontal)
 }
 
-fn scroll_modal_up<B: TerminalBackend>(controller: &mut TerminalController<B>) {
-    let (w, h) = (controller.terminal_width(), controller.terminal_height());
-    let draft = controller.state().editor().text().to_string();
-    if let Some(modal) = controller.state_mut().active_modal_mut() {
-        let max_scroll = modal_body_max_scroll(modal, &draft, w, h);
-        modal.clamp_body_scroll(max_scroll);
-        modal.scroll_body_up();
-    }
+#[derive(Clone, Copy)]
+enum NavKey {
+    Left,
+    Right,
+    Up,
+    Down,
 }
 
-fn scroll_modal_down<B: TerminalBackend>(controller: &mut TerminalController<B>) {
-    let (w, h) = (controller.terminal_width(), controller.terminal_height());
-    let draft = controller.state().editor().text().to_string();
-    if let Some(modal) = controller.state_mut().active_modal_mut() {
-        let max_scroll = modal_body_max_scroll(modal, &draft, w, h);
-        modal.scroll_body_down(max_scroll);
+fn apply_nav_key<B: TerminalBackend>(controller: &mut TerminalController<B>, nav: NavKey) -> bool {
+    match (is_horizontal(controller), nav) {
+        (true, NavKey::Left) | (false, NavKey::Up) => controller.state_mut().select_previous_modal_option(),
+        (true, NavKey::Right) | (false, NavKey::Down) => controller.state_mut().select_next_modal_option(),
+        (true, NavKey::Up) => with_active_modal_scroll(controller, |modal, max_scroll| {
+            modal.clamp_body_scroll(max_scroll);
+            modal.scroll_body_up();
+        }),
+        (true, NavKey::Down) => {
+            with_active_modal_scroll(controller, |modal, max_scroll| modal.scroll_body_down(max_scroll));
+        }
+        (false, NavKey::Left | NavKey::Right) => return false,
     }
+    true
 }
 
 fn dispatch_nav_char<B: TerminalBackend>(controller: &mut TerminalController<B>, code: KeyCode) -> bool {
     if captures_typing(controller) {
         return false;
     }
-    if is_horizontal(controller) {
-        match code {
-            KeyCode::Char('h') => controller.state_mut().select_previous_modal_option(),
-            KeyCode::Char('l') => controller.state_mut().select_next_modal_option(),
-            KeyCode::Char('k') => scroll_modal_up(controller),
-            KeyCode::Char('j') => scroll_modal_down(controller),
-            _ => return false,
-        }
-    } else {
-        match code {
-            KeyCode::Char('k') => controller.state_mut().select_previous_modal_option(),
-            KeyCode::Char('j') => controller.state_mut().select_next_modal_option(),
-            _ => return false,
-        }
-    }
-    true
+    let nav = match code {
+        KeyCode::Char('h') => NavKey::Left,
+        KeyCode::Char('l') => NavKey::Right,
+        KeyCode::Char('k') => NavKey::Up,
+        KeyCode::Char('j') => NavKey::Down,
+        _ => return false,
+    };
+    apply_nav_key(controller, nav)
 }
 
 fn insert_modal_character(modal: &mut ModalState, c: char) {
@@ -101,15 +97,7 @@ fn clear_filter_or_cancel<B: TerminalBackend>(
     controller: &mut TerminalController<B>,
     pending: &mut Option<PendingModal>,
 ) -> Result<bool> {
-    let has_filter = controller
-        .state()
-        .active_modal()
-        .is_some_and(|m| !m.filter_query.is_empty());
-    if has_filter {
-        if let Some(modal) = controller.state_mut().active_modal_mut() {
-            modal.set_filter("");
-        }
-        controller.redraw()?;
+    if clear_active_filter(controller)? {
         return Ok(true);
     }
     pop_and_cancel_interaction(controller, pending);
@@ -127,21 +115,14 @@ fn handle_backspace<B: TerminalBackend>(controller: &mut TerminalController<B>) 
 }
 
 fn handle_arrow_key<B: TerminalBackend>(controller: &mut TerminalController<B>, code: KeyCode) {
-    if is_horizontal(controller) {
-        match code {
-            KeyCode::Left => controller.state_mut().select_previous_modal_option(),
-            KeyCode::Right => controller.state_mut().select_next_modal_option(),
-            KeyCode::Up => scroll_modal_up(controller),
-            KeyCode::Down => scroll_modal_down(controller),
-            _ => {}
-        }
-    } else {
-        match code {
-            KeyCode::Up => controller.state_mut().select_previous_modal_option(),
-            KeyCode::Down => controller.state_mut().select_next_modal_option(),
-            _ => {}
-        }
-    }
+    let nav = match code {
+        KeyCode::Left => NavKey::Left,
+        KeyCode::Right => NavKey::Right,
+        KeyCode::Up => NavKey::Up,
+        KeyCode::Down => NavKey::Down,
+        _ => return,
+    };
+    apply_nav_key(controller, nav);
 }
 
 fn select_option_input<B: TerminalBackend>(
@@ -283,32 +264,19 @@ pub(crate) fn handle_select_mode_key<B: TerminalBackend>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::repl::{install_test_interaction, test_option, test_prompt};
+    use crate::ui::interactive::InteractionPrompt;
     use crate::ui::interactive::NullBackend;
-    use crate::ui::interactive::{InteractionOption, InteractionPrompt, InteractionResponder, UiEvent};
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
     use tokio::sync::oneshot;
 
     fn sample_prompt() -> InteractionPrompt {
-        InteractionPrompt {
-            title: "Permission".into(),
-            body: "Run tool?".into(),
-            options: vec![
-                InteractionOption {
-                    label: "Allow".into(),
-                    description: None,
-                    input: None,
-                },
-                InteractionOption {
-                    label: "Deny".into(),
-                    description: None,
-                    input: None,
-                },
-            ],
-            initial_selection: 0,
-            allow_custom: false,
-            initial_text: None,
-            option_layout: OptionLayout::Vertical,
-        }
+        test_prompt(
+            "Permission",
+            "Run tool?",
+            vec![test_option("Allow", None), test_option("Deny", None)],
+            OptionLayout::Vertical,
+        )
     }
 
     fn setup_test_modal(
@@ -319,24 +287,15 @@ mod tests {
         oneshot::Receiver<InteractionResponse>,
     ) {
         let mut controller = crate::repl::test_controller();
-        let (tx, rx) = oneshot::channel();
         let mut pending = None;
-        super::super::install_interaction(
-            &mut controller,
-            UiEvent::Interaction {
-                prompt,
-                responder: InteractionResponder { responder: tx },
-            },
-            &mut pending,
-        )
-        .unwrap();
+        let rx = install_test_interaction(&mut controller, prompt, &mut pending);
         (controller, pending, rx)
     }
 
     #[test]
     fn digits_jump_to_the_numbered_option_without_confirming_it() {
         let (mut controller, mut pending, mut rx) = setup_test_modal(sample_prompt());
-        let digit = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let digit = |c| key(KeyCode::Char(c));
 
         handle_select_mode_key(&mut controller, digit('2'), &mut pending).unwrap();
         assert_eq!(controller.state().active_modal().unwrap().selected, 1);
@@ -356,18 +315,13 @@ mod tests {
         );
 
         handle_select_mode_key(&mut controller, digit('2'), &mut pending).unwrap();
-        handle_select_mode_key(
-            &mut controller,
-            KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-            &mut pending,
-        )
-        .unwrap();
+        handle_select_mode_key(&mut controller, key(KeyCode::Enter), &mut pending).unwrap();
         assert_eq!(rx.try_recv().unwrap(), InteractionResponse::Selected(1));
     }
 
     #[test]
     fn digits_stay_typed_text_when_the_modal_captures_typing() {
-        let digit = KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE);
+        let digit = key(KeyCode::Char('2'));
 
         let mut custom = sample_prompt();
         custom.allow_custom = true;
@@ -384,25 +338,25 @@ mod tests {
         assert_eq!(modal.filter_query, "2");
     }
 
+    fn key(code: KeyCode) -> KeyEvent {
+        KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
     #[test]
     fn test_select_mode_navigation_tab_and_backtab() {
         let (mut controller, mut pending, _rx) = setup_test_modal(sample_prompt());
         assert_eq!(controller.state().active_modal().unwrap().selected, 0);
 
-        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
-        handle_select_mode_key(&mut controller, tab, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().selected, 1);
-
-        let backtab = KeyEvent::new(KeyCode::BackTab, KeyModifiers::NONE);
-        handle_select_mode_key(&mut controller, backtab, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().selected, 0);
-
-        handle_select_mode_key(&mut controller, tab, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().selected, 1);
-
-        let shift_tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT);
-        handle_select_mode_key(&mut controller, shift_tab, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().selected, 0);
+        let steps = [
+            (key(KeyCode::Tab), 1),
+            (key(KeyCode::BackTab), 0),
+            (key(KeyCode::Tab), 1),
+            (KeyEvent::new(KeyCode::Tab, KeyModifiers::SHIFT), 0),
+        ];
+        for (step, expected) in steps {
+            handle_select_mode_key(&mut controller, step, &mut pending).unwrap();
+            assert_eq!(controller.state().active_modal().unwrap().selected, expected);
+        }
     }
 
     #[test]
@@ -410,21 +364,17 @@ mod tests {
         let (mut controller, mut pending, _rx) = setup_test_modal(sample_prompt());
         controller.state_mut().active_modal_mut().unwrap().is_searchable = true;
 
-        let char_a = KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE);
-        handle_select_mode_key(&mut controller, char_a, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().filter_query, "a");
-
-        let backspace = KeyEvent::new(KeyCode::Backspace, KeyModifiers::NONE);
-        handle_select_mode_key(&mut controller, backspace, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().filter_query, "");
-
-        let char_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::NONE);
-        handle_select_mode_key(&mut controller, char_d, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().filter_query, "d");
-
         let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-        handle_select_mode_key(&mut controller, ctrl_c, &mut pending).unwrap();
-        assert_eq!(controller.state().active_modal().unwrap().filter_query, "");
+        let steps = [
+            (key(KeyCode::Char('a')), "a"),
+            (key(KeyCode::Backspace), ""),
+            (key(KeyCode::Char('d')), "d"),
+            (ctrl_c, ""),
+        ];
+        for (step, expected) in steps {
+            handle_select_mode_key(&mut controller, step, &mut pending).unwrap();
+            assert_eq!(controller.state().active_modal().unwrap().filter_query, expected);
+        }
         assert!(controller.state().active_modal().is_some());
 
         handle_select_mode_key(&mut controller, ctrl_c, &mut pending).unwrap();
@@ -438,7 +388,7 @@ mod tests {
         prompt.allow_custom = true;
         let (mut controller, mut pending, _rx) = setup_test_modal(prompt);
 
-        let char_z = KeyEvent::new(KeyCode::Char('z'), KeyModifiers::NONE);
+        let char_z = key(KeyCode::Char('z'));
         handle_select_mode_key(&mut controller, char_z, &mut pending).unwrap();
         let modal = controller.state().active_modal().unwrap();
         assert!(matches!(modal.mode, crate::ui::interactive::ModalMode::Input { .. }));
@@ -448,7 +398,7 @@ mod tests {
     #[test]
     fn test_select_mode_enter_responds() {
         let (mut controller, mut pending, mut rx) = setup_test_modal(sample_prompt());
-        let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
+        let enter = key(KeyCode::Enter);
         handle_select_mode_key(&mut controller, enter, &mut pending).unwrap();
         assert!(controller.state().active_modal().is_none());
         assert!(pending.is_none());

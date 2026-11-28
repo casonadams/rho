@@ -1,5 +1,7 @@
 use super::*;
 use crate::ui::theme::Theme;
+use rho_test_support::assert_mentions;
+use test_case::test_case;
 
 fn render_item(item: &TranscriptItem, theme: &Theme, width: usize, tools_expanded: bool) -> String {
     render_transcript_item(TranscriptRenderInput {
@@ -33,55 +35,103 @@ fn tool_item(
     })
 }
 
-#[test]
-fn render_transcript_standard_read_collapsed_and_expanded() {
-    let theme = Theme::default();
-    let item = tool_item(
+fn assert_outlined(rendered: &str, border_sgr: &str) {
+    assert_mentions(rendered, &["╭", "╰", "│", border_sgr], &[]);
+}
+
+const TEN_LINE_OUTPUT: &str =
+    "line_one\nline_two\nline_three\nline_four\nline_five\nline_six\nline_seven\nline_eight\nline_nine\nline_ten";
+
+fn read_item() -> TranscriptItem {
+    tool_item(
         "read",
         serde_json::json!({"path": "src/main.rs"}),
         "fn main() { println!(\"hello\"); }",
         "summary",
         None,
-    );
-
-    let collapsed = render_tool_item(&item, &theme, false);
-    assert!(collapsed.contains("read") && collapsed.contains("src/main.rs") && !collapsed.contains("println"));
-
-    let expanded = render_tool_item(&item, &theme, true);
-    assert!(expanded.contains("read") && expanded.contains("src/main.rs") && expanded.contains("println"));
-    assert!(expanded.contains("  1 │ "));
-    assert!(expanded.contains("\x1b["));
+    )
 }
 
-#[test]
-fn render_transcript_web_search_tool_expanded_shows_output() {
-    let theme = Theme::default();
-    let item = tool_item(
+fn web_search_item() -> TranscriptItem {
+    tool_item(
         "web_search",
         serde_json::json!({"query": "rust async"}),
         "Found 10 results from crates.io\n1. tokio\n2. futures",
         "summary",
         None,
-    );
-
-    let collapsed = render_tool_item(&item, &theme, false);
-    assert!(
-        collapsed.contains("web_search") && collapsed.contains("rust async") && !collapsed.contains("Found 10 results")
-    );
-
-    let expanded = render_tool_item(&item, &theme, true);
-    assert!(expanded.contains("web_search") && expanded.contains("Found 10 results from crates.io"));
+    )
 }
 
-#[test]
-fn render_transcript_user_message() {
-    let theme = Theme::default();
-    let item = TranscriptItem::UserMessage("hello world".into());
-    let rendered = render_item(&item, &theme, 60, false);
-    assert!(rendered.contains("hello world"));
-    assert!(rendered.contains('╭'));
-    assert!(rendered.contains('╰'));
-    assert!(rendered.contains("\x1b[34m"));
+fn skill_read_item() -> TranscriptItem {
+    tool_item(
+        "read",
+        serde_json::json!({"path": "/Users/cadams/.agents/skills/plan/SKILL.md"}),
+        "# Plan Skill\n\nFull instructions here...",
+        "summary",
+        None,
+    )
+}
+
+fn skill_invocation_item() -> TranscriptItem {
+    TranscriptItem::UserMessage(
+        "<skill name=\"plan\" location=\"/path/to/SKILL.md\">\nPlan skill body\n</skill>\n\nSkill input: create feature"
+            .into(),
+    )
+}
+
+fn ten_line_bash_item() -> TranscriptItem {
+    tool_item(
+        "bash",
+        serde_json::json!({"command": "cargo test"}),
+        TEN_LINE_OUTPUT,
+        "summary",
+        Some(150),
+    )
+}
+
+fn mcp_call_item() -> TranscriptItem {
+    tool_item(
+        "mcp",
+        serde_json::json!({
+            "action": "call",
+            "server": "playwright",
+            "tool": "browser_navigate",
+            "args": {
+                "url": "http://localhost:3000/hub/"
+            }
+        }),
+        "Navigated to http://localhost:3000/hub/",
+        "Navigated",
+        Some(250),
+    )
+}
+
+#[test_case(read_item(), 80, false, &["read", "src/main.rs"], &["println"]; "read collapsed")]
+#[test_case(read_item(), 80, true, &["read", "src/main.rs", "println", "  1 │ ", "\x1b["], &[]; "read expanded")]
+#[test_case(web_search_item(), 80, false, &["web_search", "rust async"], &["Found 10 results"]; "web search collapsed")]
+#[test_case(web_search_item(), 80, true, &["web_search", "Found 10 results from crates.io"], &[]; "web search expanded")]
+#[test_case(skill_read_item(), 80, false, &["[skill]", "plan"], &["Full instructions here"]; "skill read collapsed")]
+#[test_case(skill_read_item(), 80, true, &["[skill]", "plan", "Full instructions here..."], &[]; "skill read expanded")]
+#[test_case(skill_invocation_item(), 80, false, &["[skill]", "plan", "create feature"], &["Plan skill body"]; "skill invocation collapsed")]
+#[test_case(skill_invocation_item(), 80, true, &["[skill]", "plan", "Plan skill body", "create feature"], &[]; "skill invocation expanded")]
+#[test_case(ten_line_bash_item(), 80, false, &["line_ten", "5 earlier lines", "Took 150ms"], &["line_one"]; "bash collapsed shows preview")]
+#[test_case(ten_line_bash_item(), 80, true, &["line_one", "line_ten", "Took 150ms"], &["earlier lines"]; "bash expanded shows full output")]
+#[test_case(mcp_call_item(), 80, false, &["mcp", "playwright:browser_navigate", "url=\"http://localhost:3000/hub/\""], &[]; "mcp shows server and call")]
+#[test_case(TranscriptItem::UserMessage("hello world".into()), 60, false, &["hello world", "╭", "╰", "\x1b[34m"], &[]; "user message")]
+#[test_case(
+    TranscriptItem::AssistantText("This is a long response from the assistant explaining the architecture in detail.".into()),
+    30,
+    false,
+    &["explaining", "architecture", "in detail."],
+    &["architec-\nture"];
+    "assistant text wraps on word boundaries"
+)]
+fn render_transcript_item_text(item: TranscriptItem, width: usize, expanded: bool, contains: &[&str], absent: &[&str]) {
+    assert_mentions(
+        &render_item(&item, &Theme::default(), width, expanded),
+        contains,
+        absent,
+    );
 }
 
 #[test]
@@ -93,11 +143,8 @@ fn render_transcript_user_message_with_border_style() {
     };
     let item = TranscriptItem::UserMessage("hello bordered user message".into());
     let rendered = render_item(&item, &theme, 60, false);
-    assert!(rendered.contains('╭'));
-    assert!(rendered.contains('╰'));
-    assert!(rendered.contains('│'));
+    assert_outlined(&rendered, "\x1b[90m");
     assert!(rendered.contains("hello bordered user message"));
-    assert!(rendered.contains("\x1b[90m"));
 }
 
 #[test]
@@ -140,100 +187,10 @@ fn render_transcript_assistant_text_emits_osc133_zones() {
     assert!(rendered.contains("Hello from assistant"));
 }
 
-#[test]
-fn render_transcript_assistant_text_wraps_on_word_boundaries() {
-    let theme = Theme::default();
-    let text = "This is a long response from the assistant explaining the architecture in detail.";
-    let item = TranscriptItem::AssistantText(text.into());
-    let rendered = render_item(&item, &theme, 30, false);
-    assert!(!rendered.contains("architec-\nture"));
-    assert!(rendered.contains("explaining"));
-    assert!(rendered.contains("architecture"));
-    assert!(rendered.contains("in detail."));
-}
-
-#[test]
-fn render_transcript_skill_read_collapsed() {
-    let theme = Theme::default();
-    let item = tool_item(
-        "read",
-        serde_json::json!({"path": "/Users/cadams/.agents/skills/plan/SKILL.md"}),
-        "# Plan Skill\n\nFull instructions here...",
-        "summary",
-        None,
-    );
-
-    let rendered = render_item(&item, &theme, 80, false);
-    assert!(rendered.contains("[skill]"));
-    assert!(rendered.contains("plan"));
-    assert!(!rendered.contains("Full instructions here"));
-}
-
-#[test]
-fn render_transcript_skill_read_expanded() {
-    let theme = Theme::default();
-    let item = tool_item(
-        "read",
-        serde_json::json!({"path": "/Users/cadams/.agents/skills/plan/SKILL.md"}),
-        "# Plan Skill\n\nFull instructions here...",
-        "summary",
-        None,
-    );
-
-    let rendered = render_item(&item, &theme, 80, true);
-    assert!(rendered.contains("[skill]"));
-    assert!(rendered.contains("plan"));
-    assert!(rendered.contains("Full instructions here..."));
-}
-
-#[test]
-fn render_transcript_skill_invocation_user_message() {
-    let theme = Theme::default();
-    let text = "<skill name=\"plan\" location=\"/path/to/SKILL.md\">\nPlan skill body\n</skill>\n\nSkill input: create feature";
-    let item = TranscriptItem::UserMessage(text.into());
-
-    let collapsed = render_tool_item(&item, &theme, false);
-    assert!(
-        collapsed.contains("[skill]")
-            && collapsed.contains("plan")
-            && collapsed.contains("create feature")
-            && !collapsed.contains("Plan skill body")
-    );
-
-    let expanded = render_tool_item(&item, &theme, true);
-    assert!(
-        expanded.contains("[skill]")
-            && expanded.contains("plan")
-            && expanded.contains("Plan skill body")
-            && expanded.contains("create feature")
-    );
-}
-
 fn assert_lines_within_width(rendered: &str, max_width: usize) {
     for line in rendered.lines() {
         assert!(crate::ui::block::visible_width(line) <= max_width);
     }
-}
-
-const TEN_LINE_OUTPUT: &str =
-    "line_one\nline_two\nline_three\nline_four\nline_five\nline_six\nline_seven\nline_eight\nline_nine\nline_ten";
-
-#[test]
-fn render_transcript_tool_collapsed_shows_preview() {
-    let theme = Theme::default();
-    let item = tool_item(
-        "bash",
-        serde_json::json!({"command": "cargo test"}),
-        TEN_LINE_OUTPUT,
-        "summary",
-        Some(150),
-    );
-
-    let rendered = render_tool_item(&item, &theme, false);
-    assert!(!rendered.contains("line_one"));
-    assert!(rendered.contains("line_ten"));
-    assert!(rendered.contains("5 earlier lines"));
-    assert!(rendered.contains("Took 150ms"));
 }
 
 #[test]
@@ -252,24 +209,6 @@ fn render_transcript_tool_output_replaces_tabs_so_block_widths_hold() {
     assert!(!rendered.contains('\t'));
     assert_lines_within_width(&rendered, 80);
     assert!(rendered.contains("127.0.0.1") && rendered.contains("localhost"));
-}
-
-#[test]
-fn render_transcript_tool_expanded_shows_full_output() {
-    let theme = Theme::default();
-    let item = tool_item(
-        "bash",
-        serde_json::json!({"command": "cargo test"}),
-        TEN_LINE_OUTPUT,
-        "summary",
-        Some(150),
-    );
-
-    let rendered = render_tool_item(&item, &theme, true);
-    assert!(rendered.contains("line_one"));
-    assert!(rendered.contains("line_ten"));
-    assert!(!rendered.contains("earlier lines"));
-    assert!(rendered.contains("Took 150ms"));
 }
 
 #[test]
@@ -307,10 +246,7 @@ fn render_transcript_tool_with_border_style_uses_outline() {
 
     let rendered = render_item(&item, &theme, 40, false);
 
-    assert!(rendered.contains('╭'));
-    assert!(rendered.contains('╰'));
-    assert!(rendered.contains('│'));
-    assert!(rendered.contains("\x1b[32m"));
+    assert_outlined(&rendered, "\x1b[32m");
     assert!(
         !rendered.starts_with('\n'),
         "border mode tool items should not have leading newline"
@@ -353,37 +289,6 @@ fn consecutive_bordered_tool_items_have_no_empty_lines_between_them() {
     );
 }
 
-#[test]
-fn render_transcript_mcp_tool_shows_server_and_call() {
-    let theme = Theme::default();
-    let item = tool_item(
-        "mcp",
-        serde_json::json!({
-            "action": "call",
-            "server": "playwright",
-            "tool": "browser_navigate",
-            "args": {
-                "url": "http://localhost:3000/hub/"
-            }
-        }),
-        "Navigated to http://localhost:3000/hub/",
-        "Navigated",
-        Some(250),
-    );
-
-    let rendered = render_tool_item(&item, &theme, false);
-
-    assert!(rendered.contains("mcp"));
-    assert!(rendered.contains("playwright:browser_navigate"));
-    assert!(rendered.contains("url=\"http://localhost:3000/hub/\""));
-}
-
-fn assert_welcome_content(rendered: &str, expected: &[&str]) {
-    for text in expected {
-        assert!(rendered.contains(text));
-    }
-}
-
 fn sample_welcome_item() -> WelcomeItem {
     WelcomeItem {
         version: "0.1.0".into(),
@@ -398,14 +303,14 @@ fn sample_welcome_item() -> WelcomeItem {
     }
 }
 
+fn render_welcome(welcome: WelcomeItem) -> String {
+    render_item(&TranscriptItem::Welcome(welcome), &Theme::default(), 80, false)
+}
+
 #[test]
 fn render_transcript_welcome() {
-    let theme = Theme::default();
-    let item = TranscriptItem::Welcome(sample_welcome_item());
-
-    let rendered = render_tool_item(&item, &theme, false);
-    assert_welcome_content(
-        &rendered,
+    assert_mentions(
+        &render_welcome(sample_welcome_item()),
         &[
             "rho",
             "Type /help for commands",
@@ -418,29 +323,24 @@ fn render_transcript_welcome() {
             "[mcp]",
             "playwright (1 tool)",
         ],
+        &[],
     );
 }
 
 #[test]
 fn render_transcript_welcome_without_agents() {
-    let theme = Theme::default();
-    let item = TranscriptItem::Welcome(WelcomeItem {
+    let rendered = render_welcome(WelcomeItem {
         agents: Vec::new(),
         tools: vec!["read".into()],
         skills: Vec::new(),
         ..sample_welcome_item()
     });
-
-    let rendered = render_item(&item, &theme, 80, false);
-    assert!(!rendered.contains("[agents]"));
-    assert!(!rendered.contains("[skills]"));
-    assert!(rendered.contains("[tools]"));
+    assert_mentions(&rendered, &["[tools]"], &["[agents]", "[skills]"]);
 }
 
 #[test]
 fn render_transcript_welcome_wraps_long_items_on_word_boundaries() {
-    let theme = Theme::default();
-    let item = TranscriptItem::Welcome(WelcomeItem {
+    let rendered = render_welcome(WelcomeItem {
         version: "0.6.2".into(),
         agents: vec!["~/.agents/AGENTS.md".into(), "AGENTS.md".into()],
         tools: vec!["read".into(), "write".into()],
@@ -460,20 +360,22 @@ fn render_transcript_welcome_wraps_long_items_on_word_boundaries() {
         ..sample_welcome_item()
     });
 
-    let rendered = render_tool_item(&item, &theme, false);
-    assert!(!rendered.contains("google-a\n"));
-    assert!(!rendered.contains("\n  gents-cli-eval"));
-    assert!(rendered.contains("google-agents-cli-eval"));
-    assert!(rendered.contains("google-agents-cli-observability"));
-    assert!(rendered.contains("google-agents-cli-publish"));
-    assert!(rendered.contains("google-agents-cli-scaffold"));
-    assert!(rendered.contains("google-agents-cli-workflow"));
+    assert_mentions(
+        &rendered,
+        &[
+            "google-agents-cli-eval",
+            "google-agents-cli-observability",
+            "google-agents-cli-publish",
+            "google-agents-cli-scaffold",
+            "google-agents-cli-workflow",
+        ],
+        &["google-a\n", "\n  gents-cli-eval"],
+    );
 }
 
 #[test]
 fn render_transcript_welcome_with_mcp_servers() {
-    let theme = Theme::default();
-    let item = TranscriptItem::Welcome(WelcomeItem {
+    let rendered = render_welcome(WelcomeItem {
         version: "0.7.1".into(),
         agents: Vec::new(),
         tools: vec![
@@ -488,20 +390,17 @@ fn render_transcript_welcome_with_mcp_servers() {
         ..sample_welcome_item()
     });
 
-    let rendered = render_tool_item(&item, &theme, false);
-    assert_welcome_content(
+    assert_mentions(
         &rendered,
         &["[tools]", "read, write, tool_search", "[mcp]", "playwright"],
+        &["tool (1 tool)", "mcpScript"],
     );
-    assert!(!rendered.contains("tool (1 tool)"), "{rendered}");
-    assert!(!rendered.contains("mcpScript"));
 }
 
 #[test]
 fn render_transcript_welcome_lists_every_builtin_tool_and_no_custom_section() {
-    let theme = Theme::default();
     let names = ["read", "undo", "lsp", "todo", "memory", "subagent", "worktree"];
-    let item = TranscriptItem::Welcome(WelcomeItem {
+    let rendered = render_welcome(WelcomeItem {
         version: "0.7.1".into(),
         agents: Vec::new(),
         tools: names.iter().map(ToString::to_string).collect(),
@@ -510,10 +409,9 @@ fn render_transcript_welcome_lists_every_builtin_tool_and_no_custom_section() {
         ..sample_welcome_item()
     });
 
-    let rendered = render_tool_item(&item, &theme, false);
-    assert_welcome_content(
+    assert_mentions(
         &rendered,
         &["[tools]", "read, undo, lsp, todo, memory, subagent, worktree"],
+        &["[custom]"],
     );
-    assert!(!rendered.contains("[custom]"), "{rendered}");
 }

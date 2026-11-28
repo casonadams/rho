@@ -1,9 +1,6 @@
-use super::super::helpers::{presenter, request, test_engine};
+use super::super::helpers::{read_call, scripted_model, test_engine, text};
 use crate::config::Config;
-use crate::ui::TerminalRenderer;
-use rho_engine::provider::adapter::{MockAdapter, ModelStreamEvent};
-use rho_harness_core::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, UserContent};
-use std::sync::Arc;
+use rho_harness_core::model::{AssistantContent, ChatMessage, UserContent};
 
 async fn assert_steering_event_order(sm: &crate::session::SessionManager) {
     let events = sm.load_events().await.unwrap();
@@ -29,25 +26,17 @@ async fn assert_steering_event_order(sm: &crate::session::SessionManager) {
 
 #[tokio::test]
 async fn queued_steering_is_delivered_after_the_active_tool_run_completes() {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-        "call-1",
-        ToolFunction::new("read", serde_json::json!({"path": "missing"})),
-    )))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text("active run complete".to_string()))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text("queued response".to_string()))]);
+    let model = scripted_model([
+        vec![read_call("call-1", serde_json::json!({"path": "missing"}))],
+        vec![text("active run complete")],
+        vec![text("queued response")],
+    ]);
 
     let engine = test_engine(model.clone(), Config::default());
 
-    engine
-        .run_turn(request("active prompt"), presenter(&TerminalRenderer::default()))
-        .await
-        .unwrap();
+    engine.run("active prompt").await;
     assert_eq!(model.requests().len(), 2);
-    engine
-        .run_turn(request("queued steering"), presenter(&TerminalRenderer::default()))
-        .await
-        .unwrap();
+    engine.run("queued steering").await;
 
     assert_steering_event_order(&engine.session_manager).await;
     let encoded = serde_json::to_string(&*model.requests()[2].messages).unwrap();
@@ -79,18 +68,12 @@ fn count_calls_and_results(history: &[ChatMessage]) -> (usize, usize) {
 
 #[tokio::test]
 async fn one_tool_round_preserves_canonical_call_and_one_result() {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-        "call-1",
-        ToolFunction::new("read", serde_json::json!({"path": "missing"})),
-    )))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text("done".to_string()))]);
+    let model = scripted_model([
+        vec![read_call("call-1", serde_json::json!({"path": "missing"}))],
+        vec![text("done")],
+    ]);
 
-    let engine = test_engine(model.clone(), Config::default());
-    let output = engine
-        .run_turn(request("read"), presenter(&TerminalRenderer::default()))
-        .await
-        .unwrap();
+    let output = test_engine(model.clone(), Config::default()).run("read").await;
 
     assert_eq!(output.tool_calls_count, 1);
     assert_eq!(count_calls_and_results(&model.requests()[1].messages), (1, 1));
@@ -98,24 +81,15 @@ async fn one_tool_round_preserves_canonical_call_and_one_result() {
 
 #[tokio::test]
 async fn multiple_tool_calls_have_one_correlated_result_each() {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![
-        Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-            "call-1",
-            ToolFunction::new("read", serde_json::json!({"path": "missing-a"})),
-        ))),
-        Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-            "call-2",
-            ToolFunction::new("read", serde_json::json!({"path": "missing-b"})),
-        ))),
+    let model = scripted_model([
+        vec![
+            read_call("call-1", serde_json::json!({"path": "missing-a"})),
+            read_call("call-2", serde_json::json!({"path": "missing-b"})),
+        ],
+        vec![text("done")],
     ]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text("done".to_string()))]);
 
-    let engine = test_engine(model.clone(), Config::default());
-    let output = engine
-        .run_turn(request("read both"), presenter(&TerminalRenderer::default()))
-        .await
-        .unwrap();
+    let output = test_engine(model.clone(), Config::default()).run("read both").await;
 
     assert_eq!(output.tool_calls_count, 2);
     assert_eq!(output.tool_failures_count, 2);

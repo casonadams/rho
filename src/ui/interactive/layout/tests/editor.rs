@@ -83,30 +83,14 @@ fn single_line_editor_cursor_sits_below_the_top_divider() {
 // Windowing
 // ---------------------------------------------------------------------------
 
-#[test]
-fn window_editor_centers_cursor_in_middle() {
-    let lines: Vec<String> = (0..20).map(|i| format!("line {i}")).collect();
-    let cursor = CursorPosition { row: 10, column: 0 };
-    let (windowed, new_cursor) = crate::ui::interactive::layout::editor::window_editor(lines, cursor, 5);
-    let sample = (
-        windowed.len(),
-        windowed[0].as_str(),
-        windowed[2].as_str(),
-        windowed[4].as_str(),
-        new_cursor,
-    );
-    assert_eq!(
-        sample,
-        (5, "line 8", "line 10", "line 12", CursorPosition { row: 2, column: 0 })
-    );
-}
-
-#[test_case(1, "line 0", "line 4", 1; "top")]
-#[test_case(19, "line 15", "line 19", 4; "bottom")]
-fn window_editor_clamps_at_top_and_bottom(row: usize, first: &str, last: &str, cursor_row: usize) {
+#[test_case(10, "line 8", "line 12", 2; "centers the cursor in the middle")]
+#[test_case(1, "line 0", "line 4", 1; "clamps at the top")]
+#[test_case(19, "line 15", "line 19", 4; "clamps at the bottom")]
+fn window_editor_keeps_the_cursor_line_in_a_five_line_window(row: usize, first: &str, last: &str, cursor_row: usize) {
     let lines: Vec<String> = (0..20).map(|i| format!("line {i}")).collect();
     let (windowed, new_cursor) =
         crate::ui::interactive::layout::editor::window_editor(lines, CursorPosition { row, column: 0 }, 5);
+    assert_eq!(windowed[cursor_row], format!("line {row}"));
     let sample = (windowed.len(), windowed[0].as_str(), windowed[4].as_str(), new_cursor);
     assert_eq!(
         sample,

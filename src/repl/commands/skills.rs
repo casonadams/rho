@@ -21,27 +21,13 @@ fn print_available_skills(renderer: &TerminalRenderer, skills: &[ResolvedSkill],
     renderer.print_notice(&output);
 }
 
-fn parse_skill_choice(input: &str, choices: &[String]) -> Option<String> {
-    let idx = input.trim().parse::<usize>().ok()?.checked_sub(1)?;
-    choices
-        .get(idx)
-        .and_then(|c| c.split_whitespace().next().map(str::to_string))
-}
-
 pub(crate) fn prompt_skill_choice_from<R: std::io::BufRead, W: std::io::Write>(
     reader: &mut R,
     writer: &mut W,
     choices: &[String],
 ) -> Option<String> {
-    if choices.is_empty() {
-        return None;
-    }
-    writeln!(writer, "\nSelect a skill to inspect:").ok()?;
-    for (i, c) in choices.iter().enumerate() {
-        writeln!(writer, "  {}. {c}", i + 1).ok()?;
-    }
-    let input = crate::repl::prompt::read_answer(reader, writer, &format!("Enter choice [1-{}]: ", choices.len()))?;
-    parse_skill_choice(&input, choices)
+    let choice = crate::repl::prompt::prompt_numbered_choice(reader, writer, "Select a skill to inspect:", choices)?;
+    choice.split_whitespace().next().map(str::to_string)
 }
 
 async fn prompt_skill_selection(skills: &[ResolvedSkill]) -> Option<String> {

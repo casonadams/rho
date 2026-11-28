@@ -1,11 +1,12 @@
 use super::{fixture, search};
-use crate::test_support::{assert_invalid_pattern, assert_timeout_error, outside_workspace_file};
+use crate::test_support::{assert_invalid_pattern, assert_timeout_error, search_outside_workspace};
 use crate::tools::listing::LISTING_PAGE_BYTES;
 use crate::tools::listing::PageRequest;
 use crate::tools::rg::entry::RG_COLLECTION_CEILING;
 use crate::tools::rg::{RgArgs, RgOutputMode};
 use crate::tools::types::generated_schema;
 use rho_test_support::TestDir;
+use test_case::test_case;
 
 const MODE_HINT: &str = "output_mode 'files' or 'count' covers every matching file in far fewer bytes";
 
@@ -50,42 +51,34 @@ async fn line_truncation_notice_tracks_only_shown_matches() {
     );
 }
 
+#[test_case(
+    None,
+    Some(2),
+    &format!("README.md\n1:# Fixture\n2:todo list\n\n[showing matches 1-2 of 7; next page: offset=2; {MODE_HINT}]");
+    "limit pages with the next offset"
+)]
+#[test_case(
+    Some(2),
+    Some(2),
+    "README.md\n3:pub markdown\n\nsrc/lib.rs\n1:pub mod ui;\n\n[showing matches 3-4 of 7; next page: offset=4]";
+    "offset continues where the previous page ended"
+)]
+#[test_case(
+    None,
+    Some(0),
+    &format!("README.md\n1:# Fixture\n\n[showing matches 1-1 of 7; next page: offset=1; {MODE_HINT}]");
+    "limit clamps to at least one"
+)]
 #[tokio::test]
-async fn limit_pages_with_the_next_offset() {
-    let dir = fixture();
-    let result = search(&dir, ".", |args| args.limit = Some(2)).await;
-    assert!(!result.is_error);
-    assert_eq!(
-        result.content,
-        format!(
-            "7 matches in 4 files\n\nREADME.md\n1:# Fixture\n2:todo list\n\n[showing matches 1-2 of 7; next page: offset=2; {MODE_HINT}]"
-        )
-    );
-}
-
-#[tokio::test]
-async fn offset_continues_where_the_previous_page_ended() {
+async fn pages_follow_offset_and_limit(offset: Option<usize>, limit: Option<usize>, page: &str) {
     let dir = fixture();
     let result = search(&dir, ".", |args| {
-        args.offset = Some(2);
-        args.limit = Some(2);
+        args.offset = offset;
+        args.limit = limit;
     })
     .await;
-    assert_eq!(
-        result.content,
-        "7 matches in 4 files\n\nREADME.md\n3:pub markdown\n\nsrc/lib.rs\n1:pub mod ui;\n\n[showing matches 3-4 of 7; next page: offset=4]"
-    );
-}
-
-#[tokio::test]
-async fn limit_clamps_to_at_least_one() {
-    let dir = fixture();
-    let result = search(&dir, ".", |args| args.limit = Some(0)).await;
-    assert!(
-        result
-            .content
-            .starts_with("7 matches in 4 files\n\nREADME.md\n1:# Fixture\n\n[showing matches 1-1 of 7;")
-    );
+    assert!(!result.is_error);
+    assert_eq!(result.content, format!("7 matches in 4 files\n\n{page}"));
 }
 
 #[tokio::test]
@@ -135,24 +128,21 @@ async fn offset_past_the_end_reports_the_valid_range() {
     );
 }
 
+#[test_case(
+    RgOutputMode::Files,
+    "3 files with matches\n\n./\n  README.md\nsrc/\n  lib.rs\nsrc/ui/\n  widget.rs";
+    "files mode lists matching files grouped by directory"
+)]
+#[test_case(
+    RgOutputMode::Count,
+    "4 matches in 3 files\n\n./\n  README.md:1\nsrc/\n  lib.rs:1\nsrc/ui/\n  widget.rs:2";
+    "count mode reports matches per file"
+)]
 #[tokio::test]
-async fn files_mode_lists_matching_files_grouped_by_directory() {
+async fn summary_modes_group_files_by_directory(mode: RgOutputMode, expected: &str) {
     let dir = fixture();
-    let result = search(&dir, "pub", |args| args.output_mode = Some(RgOutputMode::Files)).await;
-    assert_eq!(
-        result.content,
-        "3 files with matches\n\n./\n  README.md\nsrc/\n  lib.rs\nsrc/ui/\n  widget.rs"
-    );
-}
-
-#[tokio::test]
-async fn count_mode_reports_matches_per_file() {
-    let dir = fixture();
-    let result = search(&dir, "pub", |args| args.output_mode = Some(RgOutputMode::Count)).await;
-    assert_eq!(
-        result.content,
-        "4 matches in 3 files\n\n./\n  README.md:1\nsrc/\n  lib.rs:1\nsrc/ui/\n  widget.rs:2"
-    );
+    let result = search(&dir, "pub", |args| args.output_mode = Some(mode)).await;
+    assert_eq!(result.content, expected);
 }
 
 #[tokio::test]
@@ -195,10 +185,10 @@ async fn invalid_regex_names_the_pattern() {
 #[tokio::test]
 async fn path_outside_workspace_is_searched_successfully() {
     let dir = fixture();
-    let outside = outside_workspace_file("external.txt", "external target line\n");
-    let outside_path = outside.to_str().unwrap().to_string();
-    let result = search(&dir, "external target", |args| args.path = Some(outside_path)).await;
-    assert!(!result.is_error);
+    let result = search_outside_workspace("external target line\n", async |path| {
+        search(&dir, "external target", |args| args.path = Some(path)).await
+    })
+    .await;
     assert!(result.content.contains("external.txt\n1:external target line"));
 }
 

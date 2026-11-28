@@ -272,18 +272,12 @@ impl InlineStreamTracker {
     }
 
     fn handle_run(&mut self, chars: &[char], i: usize, out: &mut String) -> usize {
-        let marker = chars[i];
-        let len = chars[i..].iter().take_while(|&&c| c == marker).count();
         let run = PendingRun {
-            marker,
-            len,
+            marker: chars[i],
+            len: 0,
             prev: self.prev,
         };
-        match chars.get(i + len) {
-            Some(&next) => self.resolve_run(run, Some(next), out),
-            None => self.pending = Some(run),
-        }
-        len
+        self.continue_pending(run, &chars[i..], out)
     }
 
     fn continue_pending(&mut self, mut run: PendingRun, chars: &[char], out: &mut String) -> usize {
@@ -380,15 +374,16 @@ mod tests {
     use super::*;
     use test_case::test_case;
 
+    fn wrap_chunks(width: usize, chunks: &[&str]) -> String {
+        let mut wrapper = StreamWordWrapper::new(width);
+        let mut output: String = chunks.iter().map(|chunk| wrapper.process_chunk(chunk)).collect();
+        output.push_str(&wrapper.flush());
+        output
+    }
+
     #[test]
     fn stream_word_wrapper_wraps_across_chunks() {
-        let mut wrapper = StreamWordWrapper::new(12);
-        let mut output = String::new();
-        output.push_str(&wrapper.process_chunk("alpha "));
-        output.push_str(&wrapper.process_chunk("beta "));
-        output.push_str(&wrapper.process_chunk("gamma "));
-        output.push_str(&wrapper.process_chunk("delta"));
-        output.push_str(&wrapper.flush());
+        let output = wrap_chunks(12, &["alpha ", "beta ", "gamma ", "delta"]);
 
         let lines: Vec<&str> = output.lines().collect();
         assert_eq!(lines.len(), 2);
@@ -398,12 +393,7 @@ mod tests {
 
     #[test]
     fn stream_word_wrapper_preserves_ansi_across_wrap() {
-        let mut wrapper = StreamWordWrapper::new(18);
-        let mut output = String::new();
-        output.push_str(&wrapper.process_chunk("normal "));
-        output.push_str(&wrapper.process_chunk("\x1b[1mbold_one "));
-        output.push_str(&wrapper.process_chunk("bold_two\x1b[0m"));
-        output.push_str(&wrapper.flush());
+        let output = wrap_chunks(18, &["normal ", "\x1b[1mbold_one ", "bold_two\x1b[0m"]);
 
         let lines: Vec<&str> = output.lines().collect();
         assert_eq!(lines.len(), 2);
@@ -415,20 +405,14 @@ mod tests {
 
     #[test]
     fn stream_word_wrapper_unconstrained_when_zero() {
-        let mut wrapper = StreamWordWrapper::new(0);
-        let mut output = String::new();
-        output.push_str(&wrapper.process_chunk("this is a long unconstrained chunk of text that never wraps"));
-        output.push_str(&wrapper.flush());
+        let output = wrap_chunks(0, &["this is a long unconstrained chunk of text that never wraps"]);
 
         assert_eq!(output, "this is a long unconstrained chunk of text that never wraps");
     }
 
     #[test]
     fn stream_word_wrapper_breaks_long_unbroken_word() {
-        let mut wrapper = StreamWordWrapper::new(8);
-        let mut output = String::new();
-        output.push_str(&wrapper.process_chunk("supercalifragilistic"));
-        output.push_str(&wrapper.flush());
+        let output = wrap_chunks(8, &["supercalifragilistic"]);
 
         let lines: Vec<&str> = output.lines().collect();
         assert!(lines.len() >= 2);
@@ -442,10 +426,7 @@ mod tests {
     #[test_case("ab\n", "ab\n"; "final newline")]
     #[test_case("\n\n", "\n\n"; "only newlines")]
     fn handle_newline_commits_the_word_and_drops_trailing_spaces(input: &str, expected: &str) {
-        let mut wrapper = StreamWordWrapper::new(20);
-        let mut output = wrapper.process_chunk(input);
-        output.push_str(&wrapper.flush());
-        assert_eq!(output, expected);
+        assert_eq!(wrap_chunks(20, &[input]), expected);
     }
 
     fn render_split(text: &str, split: usize) -> String {

@@ -11,7 +11,8 @@ pub mod tree;
 
 use crate::error::Result;
 use crate::ui::interactive::{
-    EditorState, InputAction, ModalKind, ModalMode, TerminalBackend, TerminalController, UiAction, map_key,
+    EditorState, InputAction, ModalKind, ModalMode, ModalState, TerminalBackend, TerminalController, UiAction, map_key,
+    modal_body_max_scroll,
 };
 use crossterm::event::{KeyCode, KeyEvent};
 use rho_harness_core::config::ModelRole;
@@ -200,7 +201,7 @@ pub(crate) fn apply_filter<B: TerminalBackend>(
     Ok(())
 }
 
-pub(crate) fn clear_filter_or_cancel<B: TerminalBackend>(controller: &mut TerminalController<B>) -> Result<bool> {
+pub(crate) fn clear_active_filter<B: TerminalBackend>(controller: &mut TerminalController<B>) -> Result<bool> {
     let has_filter = controller
         .state()
         .active_modal()
@@ -210,11 +211,39 @@ pub(crate) fn clear_filter_or_cancel<B: TerminalBackend>(controller: &mut Termin
             modal.set_filter("");
         }
         controller.redraw()?;
+    }
+    Ok(has_filter)
+}
+
+pub(crate) fn clear_filter_or_cancel<B: TerminalBackend>(controller: &mut TerminalController<B>) -> Result<bool> {
+    if clear_active_filter(controller)? {
         Ok(false)
     } else {
         pop_and_cancel(controller)?;
         Ok(true)
     }
+}
+
+pub(crate) fn with_active_modal_scroll<B: TerminalBackend>(
+    controller: &mut TerminalController<B>,
+    apply: impl FnOnce(&mut ModalState, usize),
+) {
+    let (w, h) = (controller.terminal_width(), controller.terminal_height());
+    let draft = controller.state().editor().text().to_string();
+    if let Some(modal) = controller.state_mut().active_modal_mut() {
+        let max_scroll = modal_body_max_scroll(modal, &draft, w, h);
+        apply(modal, max_scroll);
+    }
+}
+
+pub(crate) fn is_newline_key(key: &KeyEvent) -> bool {
+    use crossterm::event::KeyModifiers;
+    (key.code == KeyCode::Enter
+        && key
+            .modifiers
+            .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL))
+        || (key.code == KeyCode::Char('j') && key.modifiers.contains(KeyModifiers::CONTROL))
+        || key.code == KeyCode::Char('\n')
 }
 
 fn is_nav_prev(key: &KeyEvent, is_searchable: bool) -> bool {

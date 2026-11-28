@@ -64,24 +64,16 @@ pub fn parse_guard_output(text: &str) -> GuardVerdict {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
-    #[test]
-    fn parses_clean_json_safe() {
-        let input = r#"{"safe": true, "action": "Creates directory", "reason": "Local directory creation"}"#;
-        let verdict = parse_guard_output(input);
-        assert!(verdict.safe);
-        assert_eq!(verdict.action.as_deref(), Some("Creates directory"));
-        assert_eq!(verdict.reason, "Local directory creation");
-    }
-
-    #[test]
-    fn parses_clean_json_unsafe() {
-        let input =
-            r#"{"safe": false, "action": "Pushes git branch", "reason": "Remote push modifies remote git state"}"#;
-        let verdict = parse_guard_output(input);
-        assert!(!verdict.safe);
-        assert_eq!(verdict.action.as_deref(), Some("Pushes git branch"));
-        assert_eq!(verdict.reason, "Remote push modifies remote git state");
+    #[test_case(true, "Creates directory", "Local directory creation"; "safe")]
+    #[test_case(false, "Pushes git branch", "Remote push modifies remote git state"; "unsafe")]
+    fn parses_clean_json(safe: bool, action: &str, reason: &str) {
+        let input = serde_json::json!({"safe": safe, "action": action, "reason": reason}).to_string();
+        let verdict = parse_guard_output(&input);
+        assert_eq!(verdict.safe, safe);
+        assert_eq!(verdict.action.as_deref(), Some(action));
+        assert_eq!(verdict.reason, reason);
     }
 
     #[test]

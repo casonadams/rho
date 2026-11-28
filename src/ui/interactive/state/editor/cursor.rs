@@ -2,30 +2,22 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::ui::interactive::state::paste::find_marker_covering;
 
-type CharIndicesItr<'a> = std::iter::Peekable<std::str::CharIndices<'a>>;
-
-pub(crate) fn skip_whitespace_back(slice: &str) -> std::iter::Peekable<std::iter::Rev<std::str::CharIndices<'_>>> {
-    let mut chars = slice.char_indices().rev().peekable();
-    while let Some((_, c)) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-        } else {
-            break;
-        }
-    }
+pub(crate) fn skip_whitespace<I: Iterator<Item = (usize, char)>>(chars: I) -> std::iter::Peekable<I> {
+    let mut chars = chars.peekable();
+    while chars.next_if(|(_, c)| c.is_whitespace()).is_some() {}
     chars
 }
 
-pub(crate) fn skip_whitespace_fwd(slice: &str) -> CharIndicesItr<'_> {
-    let mut chars = slice.char_indices().peekable();
-    while let Some((_, c)) = chars.peek() {
-        if c.is_whitespace() {
-            chars.next();
-        } else {
-            break;
-        }
+pub(crate) fn skip_word<I: Iterator<Item = (usize, char)>>(chars: &mut std::iter::Peekable<I>) -> Option<usize> {
+    let class = chars
+        .peek()
+        .filter(|(_, c)| !c.is_whitespace())
+        .map(|(_, c)| char_class(*c))?;
+    let mut last = None;
+    while let Some((idx, _)) = chars.next_if(|(_, c)| !c.is_whitespace() && char_class(*c) == class) {
+        last = Some(idx);
     }
-    chars
+    last
 }
 
 pub(crate) fn char_class(c: char) -> bool {

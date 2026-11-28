@@ -1,8 +1,6 @@
 use super::*;
 use crate::repl::live::batch::LiveBatch;
-use crate::ui::interactive::{
-    InteractionOption, InteractionPrompt, InteractionResponder, NullBackend, OptionLayout, UiEvent,
-};
+use crate::ui::interactive::{InteractionResponder, NullBackend, OptionLayout, UiEvent};
 use rho_harness_core::agents::AgentHandle;
 use rho_harness_core::config::ApprovalFocus;
 
@@ -403,29 +401,47 @@ async fn a_message_to_a_finished_agent_asks_the_main_agent_to_continue_its_task(
 fn approval() -> UiEvent {
     let (responder, _) = tokio::sync::oneshot::channel();
     UiEvent::Interaction {
-        prompt: InteractionPrompt {
-            title: "Permission required".into(),
-            body: "bash make".into(),
-            options: vec![InteractionOption {
-                label: "Allow".into(),
-                description: None,
-                input: None,
-            }],
-            initial_selection: 0,
-            allow_custom: false,
-            initial_text: None,
-            option_layout: OptionLayout::Vertical,
-        },
+        prompt: crate::repl::test_prompt(
+            "Permission required",
+            "bash make",
+            vec![crate::repl::test_option("Allow", None)],
+            OptionLayout::Vertical,
+        ),
         responder: InteractionResponder { responder },
+    }
+}
+
+struct ApprovalFixture {
+    monitor: AgentMonitor,
+    agent: AgentHandle,
+    c: TerminalController<NullBackend>,
+    batch: LiveBatch,
+}
+
+fn approval_fixture(label: &str, focus: Option<ApprovalFocus>) -> ApprovalFixture {
+    let monitor = AgentMonitor::default();
+    let agent = running_agent(&monitor, label);
+    let mut c = controller();
+    if let Some(focus) = focus {
+        c.set_approval_focus(focus);
+    }
+    let batch = LiveBatch::turn().with_monitor(monitor.clone());
+    ApprovalFixture {
+        monitor,
+        agent,
+        c,
+        batch,
     }
 }
 
 #[test]
 fn an_agents_approval_switches_the_view_to_it_by_default() {
-    let monitor = AgentMonitor::default();
-    let asker = running_agent(&monitor, "builder");
-    let mut c = controller();
-    let mut batch = LiveBatch::turn().with_monitor(monitor.clone());
+    let ApprovalFixture {
+        agent: asker,
+        mut c,
+        mut batch,
+        ..
+    } = approval_fixture("builder", None);
     let _waiting = asker.awaiting_approval();
 
     batch.enqueue(&mut c, approval()).unwrap();
@@ -439,10 +455,12 @@ fn an_agents_approval_switches_the_view_to_it_by_default() {
 
 #[test]
 fn the_main_agents_approval_switches_back_from_a_shown_agent() {
-    let monitor = AgentMonitor::default();
-    let shown = running_agent(&monitor, "audit");
-    let mut c = controller();
-    let mut batch = LiveBatch::turn().with_monitor(monitor.clone());
+    let ApprovalFixture {
+        monitor,
+        agent: shown,
+        mut c,
+        mut batch,
+    } = approval_fixture("audit", None);
     show_agent(&mut c, Some(&monitor), Some(shown.id())).unwrap();
 
     batch.enqueue(&mut c, approval()).unwrap();
@@ -453,11 +471,12 @@ fn the_main_agents_approval_switches_back_from_a_shown_agent() {
 
 #[test]
 fn with_indicate_an_approval_waits_in_the_footer_until_its_agent_is_shown() {
-    let monitor = AgentMonitor::default();
-    let asker = running_agent(&monitor, "builder");
-    let mut c = controller();
-    c.set_approval_focus(ApprovalFocus::Indicate);
-    let mut batch = LiveBatch::turn().with_monitor(monitor.clone());
+    let ApprovalFixture {
+        monitor,
+        agent: asker,
+        mut c,
+        mut batch,
+    } = approval_fixture("builder", Some(ApprovalFocus::Indicate));
     let _waiting = asker.awaiting_approval();
 
     batch.enqueue(&mut c, approval()).unwrap();
@@ -477,11 +496,12 @@ fn with_indicate_an_approval_waits_in_the_footer_until_its_agent_is_shown() {
 
 #[test]
 fn a_held_approval_that_is_withdrawn_clears_its_indicator() {
-    let monitor = AgentMonitor::default();
-    let asker = running_agent(&monitor, "builder");
-    let mut c = controller();
-    c.set_approval_focus(ApprovalFocus::Indicate);
-    let mut batch = LiveBatch::turn().with_monitor(monitor.clone());
+    let ApprovalFixture {
+        monitor,
+        agent: asker,
+        mut c,
+        mut batch,
+    } = approval_fixture("builder", Some(ApprovalFocus::Indicate));
     let waiting = asker.awaiting_approval();
     batch.enqueue(&mut c, approval()).unwrap();
     drop(waiting);

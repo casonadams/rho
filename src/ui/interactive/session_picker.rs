@@ -180,6 +180,7 @@ mod tests {
     use chrono::{Duration as ChronoDuration, Utc};
     use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
     use rho_harness_core::session::SessionSummary;
+    use test_case::test_case;
 
     fn key(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
         KeyEvent {
@@ -214,6 +215,12 @@ mod tests {
 
     fn modal() -> ModalState {
         session_modal(&summaries())
+    }
+
+    fn type_filter(modal: &mut ModalState, text: &str) {
+        for c in text.chars() {
+            picker_action(modal, &key(KeyCode::Char(c), KeyModifiers::NONE));
+        }
     }
 
     #[test]
@@ -257,22 +264,20 @@ mod tests {
     #[test]
     fn picker_action_filters_query() {
         let mut modal = modal();
-        for c in "sec".chars() {
-            picker_action(&mut modal, &key(KeyCode::Char(c), KeyModifiers::NONE));
-        }
+        type_filter(&mut modal, "sec");
         assert_eq!(modal.filter_query, "sec");
         assert_eq!(modal.options.len(), 1);
         let desc = modal.selected_option().and_then(|o| o.description.as_deref());
         assert!(desc.is_some_and(|d| d.ends_with("bbb-222")));
     }
 
-    #[test]
-    fn picker_action_backspace_removes_filter() {
+    #[test_case("se", KeyCode::Backspace, KeyModifiers::NONE, "s"; "backspace removes from the filter")]
+    #[test_case("", KeyCode::Char('d'), KeyModifiers::CONTROL, ""; "ctrl d is ignored")]
+    fn picker_action_edits_the_filter(typed: &str, code: KeyCode, modifiers: KeyModifiers, filter: &str) {
         let mut modal = modal();
-        picker_action(&mut modal, &key(KeyCode::Char('s'), KeyModifiers::NONE));
-        picker_action(&mut modal, &key(KeyCode::Char('e'), KeyModifiers::NONE));
-        picker_action(&mut modal, &key(KeyCode::Backspace, KeyModifiers::NONE));
-        assert_eq!(modal.filter_query, "s");
+        type_filter(&mut modal, typed);
+        picker_action(&mut modal, &key(code, modifiers));
+        assert_eq!(modal.filter_query, filter);
     }
 
     #[test]
@@ -302,9 +307,7 @@ mod tests {
     #[test]
     fn picker_action_enter_without_a_highlighted_session_repaints() {
         let mut modal = modal();
-        for c in "zzz".chars() {
-            picker_action(&mut modal, &key(KeyCode::Char(c), KeyModifiers::NONE));
-        }
+        type_filter(&mut modal, "zzz");
         assert!(matches!(
             picker_action(&mut modal, &key(KeyCode::Enter, KeyModifiers::NONE)),
             PickerAction::Repaint
@@ -314,20 +317,11 @@ mod tests {
     #[test]
     fn picker_action_ctrl_c_clears_filter_before_cancelling() {
         let mut modal = modal();
-        for c in "sec".chars() {
-            picker_action(&mut modal, &key(KeyCode::Char(c), KeyModifiers::NONE));
-        }
+        type_filter(&mut modal, "sec");
         let ctrl_c = key(KeyCode::Char('c'), KeyModifiers::CONTROL);
         assert!(matches!(picker_action(&mut modal, &ctrl_c), PickerAction::Repaint));
         assert_eq!(modal.filter_query, "");
         assert!(matches!(picker_action(&mut modal, &ctrl_c), PickerAction::Cancel));
-    }
-
-    #[test]
-    fn picker_action_ctrl_d_is_ignored() {
-        let mut state = modal();
-        picker_action(&mut state, &key(KeyCode::Char('d'), KeyModifiers::CONTROL));
-        assert_eq!(state.filter_query, "");
     }
 
     #[test]

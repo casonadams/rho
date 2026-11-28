@@ -85,24 +85,15 @@ pub(crate) async fn handle_session_lifecycle_cmd<W: tokio::io::AsyncWrite + Unpi
     ctx: &mut RpcDaemonContext<'_, W>,
 ) -> Result<bool> {
     match cmd {
-        RpcCommand::GetTree => {
-            handle_get_tree_cmd(req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::SwitchBranch { node_id } => {
-            handle_switch_branch_cmd(node_id, req_id, ctx).await?;
-            Ok(true)
-        }
+        RpcCommand::GetTree => handle_get_tree_cmd(req_id, ctx).await?,
+        RpcCommand::SwitchBranch { node_id } => handle_switch_branch_cmd(node_id, req_id, ctx).await?,
         RpcCommand::SetNodeLabel { node_id, label } => {
             handle_set_node_label_cmd(node_id, label.clone(), req_id, ctx).await?;
-            Ok(true)
         }
-        RpcCommand::ListSessions => {
-            handle_list_sessions_cmd(req_id, ctx).await?;
-            Ok(true)
-        }
-        _ => Ok(false),
+        RpcCommand::ListSessions => handle_list_sessions_cmd(req_id, ctx).await?,
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
 async fn build_engine_session_payload(
@@ -291,16 +282,11 @@ pub(crate) async fn handle_resume_or_fork_cmd<W: tokio::io::AsyncWrite + Unpin>(
     ctx: &mut RpcDaemonContext<'_, W>,
 ) -> Result<bool> {
     match cmd {
-        RpcCommand::ResumeSession { session_id } => {
-            handle_resume_session_cmd(session_id, req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::ForkSession { node_id } => {
-            handle_fork_session_cmd(node_id.as_deref(), req_id, ctx).await?;
-            Ok(true)
-        }
-        _ => Ok(false),
+        RpcCommand::ResumeSession { session_id } => handle_resume_session_cmd(session_id, req_id, ctx).await?,
+        RpcCommand::ForkSession { node_id } => handle_fork_session_cmd(node_id.as_deref(), req_id, ctx).await?,
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
 pub(crate) async fn handle_create_session_cmd<W: tokio::io::AsyncWrite + Unpin>(

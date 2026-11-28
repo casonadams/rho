@@ -15,10 +15,11 @@ use std::collections::HashMap;
 use crate::engine::metrics::StructuralUsage;
 use crate::provider::adapter::{
     FinishReason, ModelAdapter, ModelCompletionRequest, ModelEventStream, ModelStreamEvent, ModelToolDefinition,
+    streamed_tool_call,
 };
 use crate::provider::error::{HttpFailure, classify_stream_error};
 use crate::provider::json_nesting::JsonNesting;
-use crate::provider::sse::{DONE_SENTINEL, SseLineDecoder, SseStreamParser, open_sse_stream};
+use crate::provider::sse::{DONE_SENTINEL, SseLineDecoder, SseStreamParser, closed_before_terminal, open_sse_stream};
 
 #[derive(Clone)]
 pub struct OpenAiClient {
@@ -399,9 +400,7 @@ impl OpenAiSseParser {
     fn flush_pending_tools(&mut self, events: &mut Vec<Result<ModelStreamEvent, AppError>>) {
         for (_, entry) in self.pending_tool_calls.drain() {
             if !entry.id.is_empty() && !entry.name.is_empty() {
-                let args_val = crate::provider::adapter::parse_tool_arguments(&entry.arguments);
-                let call = ToolCall::new(entry.id, ToolFunction::new(entry.name, args_val));
-                events.push(Ok(ModelStreamEvent::ToolCall(call)));
+                events.push(Ok(streamed_tool_call(entry.id, entry.name, &entry.arguments)));
             }
         }
     }
@@ -454,12 +453,9 @@ impl SseStreamParser for OpenAiSseParser {
     }
 
     fn finish(&mut self) -> Vec<Result<ModelStreamEvent, AppError>> {
-        if self.done || self.finish_seen {
-            return Vec::new();
-        }
-        vec![Err(AppError::Network(
-            "OpenAI-compatible stream closed before a finish_reason".to_string(),
-        ))]
+        closed_before_terminal(self.done || self.finish_seen, || {
+            "OpenAI-compatible stream closed before a finish_reason".to_string()
+        })
     }
 }
 
@@ -707,19 +703,20 @@ mod tests {
 
     #[tokio::test]
     async fn stream_closed_before_finish_reason_is_a_network_error() {
-        let events = collect_body(&[r#"{"choices":[{"delta":{"content":"cut off"}}]}"#]).await;
-        assert!(matches!(&events[0], Ok(ModelStreamEvent::Text(t)) if t == "cut off"));
-        assert!(matches!(events.last(), Some(Err(AppError::Network(_)))), "{events:?}");
+        crate::provider::sse::assert_cut_off_stream_fails(
+            OpenAiSseParser::new(),
+            r#"{"choices":[{"delta":{"content":"cut off"}}]}"#,
+        )
+        .await;
     }
 
     #[tokio::test]
     async fn stream_closed_after_finish_reason_without_done_is_complete() {
-        let events = collect_body(&[r#"{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"#]).await;
-        assert!(events.iter().all(Result::is_ok), "{events:?}");
-        assert!(matches!(
-            events.last(),
-            Some(Ok(ModelStreamEvent::Finish(FinishReason::Stop)))
-        ));
+        crate::provider::sse::assert_stopped_stream_completes(
+            OpenAiSseParser::new(),
+            r#"{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"#,
+        )
+        .await;
     }
 
     #[tokio::test]

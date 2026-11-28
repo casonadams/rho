@@ -257,21 +257,24 @@ mod compactor {
 
     #[tokio::test]
     async fn test_llm_compactor_completion_failure_falls_back_to_deterministic_summary() {
-        let mock = Arc::new(MockAdapter::default());
-        mock.add_turn(vec![Err(rho_harness_core::error::AppError::Network(
-            "connection reset".to_string(),
-        ))]);
-        let compactor = LlmCompactor::new(Some(mock));
-
-        let messages = vec![
-            ChatMessage::user("Critical task to summarize"),
-            ChatMessage::assistant("Work in progress"),
-        ];
-
-        let summary = compactor.summarize(&messages, SummarizeOptions::default()).await;
+        let error = rho_harness_core::error::AppError::Network("connection reset".to_string());
+        let (summary, _) = summarize_after_error(error, "Critical task to summarize", "Work in progress").await;
 
         assert!(summary.contains("## Goal\nCritical task to summarize"));
         assert!(summary.contains("## Progress\n### Done"));
+    }
+
+    async fn summarize_after_error(
+        error: rho_harness_core::error::AppError,
+        user: &str,
+        assistant: &str,
+    ) -> (String, usize) {
+        let mock = Arc::new(MockAdapter::default());
+        mock.add_turn(vec![Err(error)]);
+        let compactor = LlmCompactor::new(Some(mock.clone()));
+        let messages = vec![ChatMessage::user(user), ChatMessage::assistant(assistant)];
+        let summary = compactor.summarize(&messages, SummarizeOptions::default()).await;
+        (summary, mock.requests().len())
     }
 
     #[tokio::test]
@@ -396,20 +399,11 @@ mod compactor {
 
     #[tokio::test]
     async fn test_llm_compactor_overflow_single_turn_falls_back_without_retrying() {
-        let mock = Arc::new(MockAdapter::default());
-        mock.add_turn(vec![Err(rho_harness_core::error::AppError::ContextOverflow(
-            "context_length_exceeded".to_string(),
-        ))]);
-        let compactor = LlmCompactor::new(Some(mock.clone()));
-
-        let messages = vec![
-            ChatMessage::user("Only turn user prompt"),
-            ChatMessage::assistant("Only turn assistant response"),
-        ];
-
-        let summary = compactor.summarize(&messages, SummarizeOptions::default()).await;
+        let error = rho_harness_core::error::AppError::ContextOverflow("context_length_exceeded".to_string());
+        let (summary, requests) =
+            summarize_after_error(error, "Only turn user prompt", "Only turn assistant response").await;
         assert!(summary.contains("## Goal\nOnly turn user prompt"));
-        assert_eq!(mock.requests().len(), 1);
+        assert_eq!(requests, 1);
     }
 }
 
@@ -454,6 +448,48 @@ mod common {
         sm.append_messages(sid, msgs).await.unwrap();
     }
 
+    pub struct PathToolTurn<'a> {
+        pub call_id: &'a str,
+        pub tool: &'a str,
+        pub path: &'a str,
+        pub request: String,
+        pub result: &'a str,
+        pub reply: String,
+    }
+
+    pub fn path_tool_turn(turn: PathToolTurn<'_>) -> Vec<rho_harness_core::model::ChatMessage> {
+        use rho_harness_core::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, ToolResult, UserContent};
+        let args = serde_json::json!({ "path": turn.path });
+        let call = ToolCall::new(turn.call_id, ToolFunction::new(turn.tool, args));
+        let result = ToolResult::new(turn.call_id, turn.tool, turn.result);
+        vec![
+            ChatMessage::user(turn.request),
+            ChatMessage::Assistant {
+                id: None,
+                content: vec![AssistantContent::ToolCall(call)],
+            },
+            ChatMessage::User {
+                content: vec![UserContent::ToolResult(result)],
+            },
+            ChatMessage::assistant(turn.reply),
+        ]
+    }
+
+    pub async fn append_two_turns(
+        sm: &rho_harness_core::session::SessionManager,
+        sid: &str,
+        request: impl Fn(usize) -> String,
+        response: impl Fn(usize) -> String,
+    ) {
+        for i in 1..=2 {
+            let msgs = vec![
+                rho_harness_core::model::ChatMessage::user(request(i)),
+                rho_harness_core::model::ChatMessage::assistant(response(i)),
+            ];
+            append_test_messages(sm, sid, msgs).await;
+        }
+    }
+
     pub fn assert_auto_compacted(presenter: &CapturingPresenter) {
         let notices = presenter.notices.lock().unwrap().clone();
         assert!(
@@ -487,20 +523,14 @@ mod orchestrator {
     use test_case::test_case;
 
     fn tool_turn(cid: &str, tool: &str, path: &str, user: &str, done: &str) -> Vec<ChatMessage> {
-        let call = ToolCall::new(cid, ToolFunction::new(tool, serde_json::json!({"path": path})));
-        vec![
-            ChatMessage::user(user),
-            ChatMessage::Assistant {
-                id: None,
-                content: vec![AssistantContent::ToolCall(call)],
-            },
-            ChatMessage::User {
-                content: vec![UserContent::ToolResult(rho_harness_core::model::ToolResult::new(
-                    cid, tool, "data",
-                ))],
-            },
-            ChatMessage::assistant(done),
-        ]
+        common::path_tool_turn(common::PathToolTurn {
+            call_id: cid,
+            tool,
+            path,
+            request: user.to_string(),
+            result: "data",
+            reply: done.to_string(),
+        })
     }
 
     async fn populate_test_turns(sm: &rho_harness_core::session::SessionManager, sid: &str) {
@@ -849,13 +879,7 @@ mod recovery {
     use crate::test_support::CapturingPresenter;
 
     async fn populate_recovery_history(sm: &rho_harness_core::session::SessionManager, sid: &str) {
-        for i in 1..=2 {
-            let msgs = vec![
-                ChatMessage::user(format!("Old turn {i}")),
-                ChatMessage::assistant(format!("Old response {i}")),
-            ];
-            common::append_test_messages(sm, sid, msgs).await;
-        }
+        common::append_two_turns(sm, sid, |i| format!("Old turn {i}"), |i| format!("Old response {i}")).await;
     }
 
     fn recovery_engine(dir: &std::path::Path, model: Arc<MockAdapter>) -> crate::engine::AgentEngine {
@@ -1121,27 +1145,21 @@ mod recovery {
 
 mod sequential {
     use super::common::{self, test_engine};
-    use rho_harness_core::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, UserContent};
+    use rho_harness_core::model::ChatMessage;
     use rho_harness_core::session::tree::TreeNodeKind;
     use std::sync::Arc;
 
     use crate::provider::adapter::MockAdapter;
 
     fn file_turn(call_id: &str, tool: &str, path: &str) -> Vec<ChatMessage> {
-        let call = ToolCall::new(call_id, ToolFunction::new(tool, serde_json::json!({"path": path})));
-        vec![
-            ChatMessage::user(format!("Execute {tool} on {path}")),
-            ChatMessage::Assistant {
-                id: None,
-                content: vec![AssistantContent::ToolCall(call)],
-            },
-            ChatMessage::User {
-                content: vec![UserContent::ToolResult(rho_harness_core::model::ToolResult::new(
-                    call_id, tool, "done",
-                ))],
-            },
-            ChatMessage::assistant(format!("Completed {tool} on {path}.")),
-        ]
+        common::path_tool_turn(common::PathToolTurn {
+            call_id,
+            tool,
+            path,
+            request: format!("Execute {tool} on {path}"),
+            result: "done",
+            reply: format!("Completed {tool} on {path}."),
+        })
     }
 
     async fn append_file_turns(
@@ -1167,9 +1185,7 @@ mod sequential {
     }
 
     fn assert_files_tracked(summary: &str) {
-        for f in ["file1.txt", "file2.txt", "file3.txt", "file4.txt"] {
-            assert!(summary.contains(f));
-        }
+        rho_test_support::assert_mentions(summary, &["file1.txt", "file2.txt", "file3.txt", "file4.txt"], &[]);
     }
 
     fn assert_no_system_messages_in_prompts(requests: &[crate::provider::adapter::ModelCompletionRequest]) {
@@ -1235,13 +1251,13 @@ mod auto_compact {
     use crate::test_support::CapturingPresenter;
 
     async fn populate_proactive_history(sm: &rho_harness_core::session::SessionManager, sid: &str) {
-        for i in 1..=2 {
-            let msgs = vec![
-                ChatMessage::user(format!("Turn {i} request with many tokens")),
-                ChatMessage::assistant(format!("Turn {i} response")),
-            ];
-            common::append_test_messages(sm, sid, msgs).await;
-        }
+        common::append_two_turns(
+            sm,
+            sid,
+            |i| format!("Turn {i} request with many tokens"),
+            |i| format!("Turn {i} response"),
+        )
+        .await;
     }
 
     fn auto_compact_engine(dir: &std::path::Path, reserve_tokens: usize) -> crate::engine::AgentEngine {

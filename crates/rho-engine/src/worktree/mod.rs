@@ -215,11 +215,8 @@ impl WorktreeStore {
 
     /// Every worktree of the repository containing `root`, oldest first.
     pub async fn list(&self, root: &Path) -> Vec<Worktree> {
-        let Ok((_, common_dir)) = self.repo_dir(root).await else {
-            return Vec::new();
-        };
         let mut found = Vec::new();
-        for path in meta_files(&common_dir).await {
+        for path in self.repo_meta_files(root).await {
             found.extend(self.load(&path).await);
         }
         found.sort_by_key(|w| w.created);
@@ -228,15 +225,19 @@ impl WorktreeStore {
 
     /// The worktrees created by session `owner`, read from their metadata without touching checkouts.
     pub async fn owned(&self, root: &Path, owner: &str) -> Vec<Worktree> {
-        let Ok((_, common_dir)) = self.repo_dir(root).await else {
-            return Vec::new();
-        };
         let mut owned = Vec::new();
-        for path in meta_files(&common_dir).await {
+        for path in self.repo_meta_files(root).await {
             owned.extend(read_meta(&path).await.filter(|w| w.owner.as_deref() == Some(owner)));
         }
         owned.sort_by_key(|w| w.created);
         owned
+    }
+
+    async fn repo_meta_files(&self, root: &Path) -> Vec<PathBuf> {
+        match self.repo_dir(root).await {
+            Ok((_, common_dir)) => meta_files(&common_dir).await,
+            Err(_) => Vec::new(),
+        }
     }
 
     async fn load(&self, meta: &Path) -> Option<Worktree> {

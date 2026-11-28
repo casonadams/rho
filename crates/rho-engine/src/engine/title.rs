@@ -11,7 +11,6 @@ use std::time::Duration;
 use rho_harness_core::config::{Config, ModelRole};
 use rho_harness_core::provider::ModelRoute;
 use rho_harness_core::session::SessionManager;
-use rho_harness_core::text::truncate_chars;
 use rho_harness_core::thinking::ThinkingLevel;
 use tokio::sync::watch;
 
@@ -19,6 +18,7 @@ use super::AgentEngine;
 use crate::engine::compactor::llm::ModelHandle;
 use crate::provider::ModelRouter;
 use crate::provider::adapter::ModelCompletionRequest;
+use crate::tools::truncate::truncate_snippet;
 
 const MAX_AUTO_TITLE_ATTEMPTS: u8 = 3;
 const TITLE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -216,21 +216,14 @@ async fn generate_title_text(
     sanitize_title(&response.content)
 }
 
-fn clip_with_ellipsis(text: &str, max_chars: usize) -> String {
-    match truncate_chars(text.trim(), max_chars) {
-        (head, true) => format!("{head}..."),
-        (head, false) => head.to_string(),
-    }
-}
-
 pub(crate) fn build_title_prompt(user_message: &str, assistant_reply: Option<&str>) -> Option<String> {
-    let user = clip_with_ellipsis(user_message, MAX_USER_INPUT_CHARS);
+    let user = truncate_snippet(user_message.trim(), MAX_USER_INPUT_CHARS);
     if user.is_empty() {
         return None;
     }
     let mut out = format!("<user>\n{user}\n</user>");
     if let Some(reply) = assistant_reply {
-        let assistant = clip_with_ellipsis(reply, MAX_ASSISTANT_INPUT_CHARS);
+        let assistant = truncate_snippet(reply.trim(), MAX_ASSISTANT_INPUT_CHARS);
         if !assistant.is_empty() {
             out.push_str("\n<assistant>\n");
             out.push_str(&assistant);

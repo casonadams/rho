@@ -78,6 +78,13 @@ fn is_tool_allowed(name: &str, cfg: &McpServerConfig) -> bool {
     cfg.include_tools.as_deref().is_none_or(matches)
 }
 
+fn server_tool_result<T>(server: &str, result: Result<T>, render: impl FnOnce(T) -> ToolResult) -> ToolResult {
+    match result {
+        Ok(value) => render(value),
+        Err(e) => ToolResult::error(format!("[MCP Error] server '{server}': {e}")),
+    }
+}
+
 fn format_resource_list(resources: &[McpResourceDefinition]) -> String {
     if resources.is_empty() {
         return "No resources.".to_string();
@@ -258,36 +265,29 @@ impl McpRuntime {
                 async move { client.call_tool(tool, arguments).await }
             })
             .await;
-        match res {
-            Ok(result) => tool_result(&result, self.limits()),
-            Err(e) => ToolResult::error(format!("[MCP Error] server '{server}': {e}")),
-        }
+        server_tool_result(server, res, |result| tool_result(&result, self.limits()))
     }
 
     pub async fn list_resources(&self, server: &str) -> ToolResult {
-        match self
+        let res = self
             .with_client(
                 server,
                 Resend::Always,
                 |client| async move { client.list_resources().await },
             )
-            .await
-        {
-            Ok(resources) => ToolResult::success(format_resource_list(&resources)),
-            Err(e) => ToolResult::error(format!("[MCP Error] server '{server}': {e}")),
-        }
+            .await;
+        server_tool_result(server, res, |resources| {
+            ToolResult::success(format_resource_list(&resources))
+        })
     }
 
     pub async fn read_resource(&self, server: &str, uri: &str) -> ToolResult {
-        match self
+        let res = self
             .with_client(server, Resend::Always, |client| async move {
                 client.read_resource(uri).await
             })
-            .await
-        {
-            Ok(contents) => resource_result(&contents, self.limits()),
-            Err(e) => ToolResult::error(format!("[MCP Error] server '{server}': {e}")),
-        }
+            .await;
+        server_tool_result(server, res, |contents| resource_result(&contents, self.limits()))
     }
 
     pub async fn list_prompts(&self, server: &str) -> Result<Vec<McpPromptDefinition>> {

@@ -2,15 +2,11 @@ use super::*;
 use crate::tools::truncate::{DEFAULT_MAX_BYTES, format_size};
 use test_case::test_case;
 
-async fn read_text(
-    file_path: std::path::PathBuf,
-    content: &str,
-    (offset, limit): (Option<usize>, Option<usize>),
-) -> ToolResult {
-    let dir = file_path.parent().unwrap();
-    tokio::fs::create_dir_all(dir).await.unwrap();
+async fn read_text(content: &str, offset: Option<usize>, limit: Option<usize>) -> ToolResult {
+    let dir = crate::test_support::TestDir::new();
+    let file_path = dir.join("sample.txt");
     tokio::fs::write(&file_path, content).await.unwrap();
-    ReadTool::new(dir)
+    ReadTool::new(&dir)
         .execute(ReadArgs {
             path: file_path.to_string_lossy().into_owned(),
             offset,
@@ -23,21 +19,7 @@ async fn read_text(
 
 #[tokio::test]
 async fn test_read_tool_happy_path() {
-    let temp_dir = crate::test_support::TestDir::new();
-    tokio::fs::create_dir_all(&temp_dir).await.unwrap();
-    let file_path = temp_dir.join("sample.txt");
-    tokio::fs::write(&file_path, "line1\nline2\nline3\n").await.unwrap();
-
-    let tool = ReadTool::new(&temp_dir);
-    let res = tool
-        .execute(ReadArgs {
-            path: file_path.to_str().unwrap().to_string(),
-            offset: Some(1),
-            limit: Some(2),
-            symbol: None,
-        })
-        .await
-        .unwrap();
+    let res = read_text("line1\nline2\nline3\n", Some(1), Some(2)).await;
 
     assert!(!res.is_error);
     assert!(res.content.contains("line1"));
@@ -51,13 +33,12 @@ fn numbered_lines(count: usize) -> String {
 
 #[tokio::test]
 async fn test_read_oversized_line_shows_its_first_50kb() {
-    let temp_dir = crate::test_support::TestDir::new();
     let line = format!(
         "{}{}",
         "x".repeat(DEFAULT_MAX_BYTES),
         "TAIL".repeat(DEFAULT_MAX_BYTES / 4)
     );
-    let result = read_text(temp_dir.join("huge.txt"), &format!("{line}\nnext"), (None, None)).await;
+    let result = read_text(&format!("{line}\nnext"), None, None).await;
 
     assert!(!result.is_error);
     assert!(
@@ -75,9 +56,8 @@ async fn test_read_oversized_line_shows_its_first_50kb() {
 
 #[tokio::test]
 async fn test_read_oversized_line_reached_by_offset_cuts_on_char_boundary() {
-    let temp_dir = crate::test_support::TestDir::new();
     let content = format!("short\n{}", "é".repeat(DEFAULT_MAX_BYTES));
-    let result = read_text(temp_dir.join("wide.txt"), &content, (Some(2), None)).await;
+    let result = read_text(&content, Some(2), None).await;
 
     assert!(!result.is_error);
     let shown = result
@@ -99,8 +79,7 @@ async fn test_read_oversized_line_reached_by_offset_cuts_on_char_boundary() {
 async fn test_read_byte_truncation_shows_range_and_next_offset() {
     // 1000 fixed-width lines: 51200 bytes fits 506 whole lines (51105 bytes).
     let content = vec!["x".repeat(100); 1000].join("\n");
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("wide.txt"), &content, (None, None)).await;
+    let result = read_text(&content, None, None).await;
 
     assert!(!result.is_error);
     assert!(
@@ -111,66 +90,42 @@ async fn test_read_byte_truncation_shows_range_and_next_offset() {
     assert!(result.content.contains("  1\t"));
 }
 
+#[test_case(
+    2500, None, None,
+    &["[Showing lines 1-2000 of 2500. Use offset=2001 to continue.]", "2000\tline 2000"],
+    &["2001\tline 2001"];
+    "line truncation shows continuation"
+)]
+#[test_case(
+    25, None, Some(10),
+    &["[15 more lines in file. Use offset=11 to continue.]", "10\tline 10"],
+    &["11\tline 11"];
+    "user limit reports remaining lines"
+)]
+#[test_case(25, None, Some(25), &["25\tline 25"], &["more lines in file"]; "user limit at end has no notice")]
+#[test_case(
+    2500, Some(2001), None,
+    &["2001\tline 2001", "2500\tline 2500"],
+    &["[Showing lines"];
+    "offset continues numbering"
+)]
 #[tokio::test]
-async fn test_read_line_truncation_shows_continuation() {
-    let content = numbered_lines(2500);
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("long.txt"), &content, (None, None)).await;
+async fn test_read_line_window(
+    line_count: usize,
+    offset: Option<usize>,
+    limit: Option<usize>,
+    shown: &[&str],
+    hidden: &[&str],
+) {
+    let result = read_text(&numbered_lines(line_count), offset, limit).await;
 
     assert!(!result.is_error);
-    assert!(
-        result
-            .content
-            .contains("[Showing lines 1-2000 of 2500. Use offset=2001 to continue.]")
-    );
-    assert!(result.content.contains("2000\tline 2000"));
-    assert!(!result.content.contains("2001\tline 2001"));
-}
-
-#[tokio::test]
-async fn test_read_user_limit_reports_remaining_lines() {
-    let content = numbered_lines(25);
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("medium.txt"), &content, (None, Some(10))).await;
-
-    assert!(!result.is_error);
-    assert!(
-        result
-            .content
-            .contains("[15 more lines in file. Use offset=11 to continue.]")
-    );
-    assert!(result.content.contains("10\tline 10"));
-    assert!(!result.content.contains("11\tline 11"));
-}
-
-#[tokio::test]
-async fn test_read_user_limit_at_end_has_no_notice() {
-    let content = numbered_lines(25);
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("exact.txt"), &content, (None, Some(25))).await;
-
-    assert!(!result.is_error);
-    assert!(result.content.contains("25\tline 25"));
-    assert!(!result.content.contains("more lines in file"));
-}
-
-#[tokio::test]
-async fn test_read_offset_continues_numbering() {
-    let content = numbered_lines(2500);
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("long.txt"), &content, (Some(2001), None)).await;
-
-    assert!(!result.is_error);
-    assert!(result.content.contains("2001\tline 2001"));
-    assert!(result.content.contains("2500\tline 2500"));
-    assert!(!result.content.contains("[Showing lines"));
+    rho_test_support::assert_mentions(&result.content, shown, hidden);
 }
 
 #[tokio::test]
 async fn test_read_offset_beyond_end_of_file_errors() {
-    let content = numbered_lines(5);
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("short.txt"), &content, (Some(100), None)).await;
+    let result = read_text(&numbered_lines(5), Some(100), None).await;
 
     assert!(result.is_error);
     assert!(
@@ -184,8 +139,7 @@ async fn test_read_offset_beyond_end_of_file_errors() {
 #[test_case(Some(5); "offset past end")]
 #[tokio::test]
 async fn test_read_empty_file_reports_empty(offset: Option<usize>) {
-    let temp_dir = crate::test_support::TestDir::new();
-    let result = read_text(temp_dir.join("empty.txt"), "", (offset, None)).await;
+    let result = read_text("", offset, None).await;
     assert!(!result.is_error);
     assert_eq!(result.content, "[File is empty]");
 }
@@ -217,10 +171,10 @@ async fn test_read_missing_file_suggests_close_paths() {
 
 // --- image attachment tests (generated fixtures, no binary files) ---
 
+use crate::test_support::solid_image;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use image::{ImageFormat, Rgba, RgbaImage};
-use std::io::Cursor;
+use image::ImageFormat;
 
 async fn write_and_read(name: &str, bytes: &[u8]) -> ToolResult {
     let dir = crate::test_support::TestDir::new();
@@ -239,13 +193,6 @@ async fn write_and_read(name: &str, bytes: &[u8]) -> ToolResult {
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A];
 const IHDR_1X1_RGBA: [u8; 13] = [0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0];
-
-fn solid_image(format: ImageFormat, width: u32, height: u32) -> Vec<u8> {
-    let img = RgbaImage::from_fn(width, height, |_, _| Rgba([180, 60, 30, 255]));
-    let mut buf = Cursor::new(Vec::new());
-    img.write_to(&mut buf, format).unwrap();
-    buf.into_inner()
-}
 
 fn png_with_chunks(chunks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let mut bytes = PNG_SIGNATURE.to_vec();

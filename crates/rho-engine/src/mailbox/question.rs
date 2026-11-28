@@ -146,12 +146,27 @@ mod tests {
         Party::Agent(id(name))
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_question_waits_for_the_next_message_to_the_asker_which_answers_it() {
-        let boxes = Mailboxes::default();
+    fn asking_child(boxes: &Mailboxes) -> (Mailbox, Mailbox, String) {
         let root = boxes.open(&id("root"), None);
         let child = boxes.open(&id("child"), Some(&id("root")));
         let request = child.ask_parent("which module?").unwrap();
+        (root, child, request)
+    }
+
+    fn chatter() -> Envelope {
+        Envelope::new(Party::User, &id("child"), Kind::Command, "chatter")
+    }
+
+    fn fill_with_chatter(boxes: &Mailboxes) {
+        for _ in 0..MAILBOX_CAPACITY {
+            boxes.send(chatter()).unwrap();
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_question_waits_for_the_next_message_to_the_asker_which_answers_it() {
+        let boxes = Mailboxes::default();
+        let (root, child, request) = asking_child(&boxes);
         boxes.notices_for(&id("child")).send("tests passed").unwrap();
         assert_eq!(
             root.read(),
@@ -216,9 +231,7 @@ mod tests {
     #[tokio::test]
     async fn an_answered_question_is_not_also_declined_or_left_for_the_parent_to_read() {
         let boxes = Mailboxes::default();
-        let root = boxes.open(&id("root"), None);
-        let child = boxes.open(&id("child"), Some(&id("root")));
-        let request = child.ask_parent("which module?").unwrap();
+        let (root, child, request) = asking_child(&boxes);
 
         assert_eq!(boxes.tell(Party::User, &id("child"), "the parser"), Ok(Delivery::Reply));
         root.decline_unanswered();
@@ -253,13 +266,8 @@ mod tests {
     #[tokio::test]
     async fn a_full_mailbox_still_takes_the_awaited_answer_and_system_notices() {
         let boxes = Mailboxes::default();
-        let _root = boxes.open(&id("root"), None);
-        let child = boxes.open(&id("child"), Some(&id("root")));
-        let request = child.ask_parent("which module?").unwrap();
-        let chatter = || Envelope::new(Party::User, &id("child"), Kind::Command, "chatter");
-        for _ in 0..MAILBOX_CAPACITY {
-            boxes.send(chatter()).unwrap();
-        }
+        let (_root, child, request) = asking_child(&boxes);
+        fill_with_chatter(&boxes);
         assert_eq!(boxes.send(chatter()), Err(SendError::Full));
 
         assert_eq!(boxes.notices_for(&id("child")).send("job done"), Ok(()));
@@ -280,15 +288,9 @@ mod tests {
     #[tokio::test]
     async fn a_decline_reaches_an_asker_whose_mailbox_is_full() {
         let boxes = Mailboxes::default();
-        let root = boxes.open(&id("root"), None);
-        let child = boxes.open(&id("child"), Some(&id("root")));
-        let request = child.ask_parent("which module?").unwrap();
+        let (root, child, request) = asking_child(&boxes);
         let _ = root.take();
-        for _ in 0..MAILBOX_CAPACITY {
-            boxes
-                .send(Envelope::new(Party::User, &id("child"), Kind::Command, "chatter"))
-                .unwrap();
-        }
+        fill_with_chatter(&boxes);
 
         root.decline_unanswered();
 

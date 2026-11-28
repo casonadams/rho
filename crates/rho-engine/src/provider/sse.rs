@@ -122,13 +122,17 @@ pub trait SseStreamParser: Send + 'static {
 
     /// Events to emit when the body ends: a network error when it closed before its terminal event.
     fn finish(&mut self) -> SseEvents {
-        if self.is_done() {
-            return Vec::new();
-        }
-        vec![Err(AppError::Network(
-            "provider stream closed before its terminal event".to_string(),
-        ))]
+        closed_before_terminal(self.is_done(), || {
+            "provider stream closed before its terminal event".to_string()
+        })
     }
+}
+
+pub(crate) fn closed_before_terminal(terminal_seen: bool, message: impl FnOnce() -> String) -> SseEvents {
+    if terminal_seen {
+        return Vec::new();
+    }
+    vec![Err(AppError::Network(message()))]
 }
 
 type StreamState<S, P> = (S, P, bool);
@@ -229,6 +233,28 @@ pub(crate) async fn collect_sse_payloads<P: SseStreamParser>(payloads: &[&str], 
         .map(|payload| Ok(format!("data: {payload}\n\n").into_bytes()))
         .collect();
     unfold_sse_stream(stream::iter(chunks), parser).collect().await
+}
+
+#[cfg(test)]
+pub(crate) async fn assert_cut_off_stream_fails<P: SseStreamParser>(parser: P, cut_off_text_payload: &str) {
+    let events = collect_sse_payloads(&[cut_off_text_payload], parser).await;
+    assert!(
+        matches!(&events[0], Ok(ModelStreamEvent::Text(t)) if t == "cut off"),
+        "{events:?}"
+    );
+    assert!(matches!(events.last(), Some(Err(AppError::Network(_)))), "{events:?}");
+}
+
+#[cfg(test)]
+pub(crate) async fn assert_stopped_stream_completes<P: SseStreamParser>(parser: P, stop_payload: &str) {
+    let events = collect_sse_payloads(&[stop_payload], parser).await;
+    assert!(events.iter().all(Result::is_ok), "{events:?}");
+    assert!(matches!(
+        events.last(),
+        Some(Ok(ModelStreamEvent::Finish(
+            crate::provider::adapter::FinishReason::Stop
+        )))
+    ));
 }
 
 /// Aggregate a vector of streaming events into a single unary `ModelCompletionResponse`.

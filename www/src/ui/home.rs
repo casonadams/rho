@@ -1,6 +1,6 @@
 //! The home page: what rho is, how to install it, and where to go next.
 
-use nsh_base::{button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use super::Nav;
@@ -143,30 +143,11 @@ fn hero(nav: Nav) -> impl IntoElement {
 fn screens() -> impl IntoElement {
     let shown = signal(0_usize);
     let tabs = SCREENS.iter().enumerate().map(move |(index, (label, _, _))| {
-        let selected = move || shown.get() == index;
-        button()
+        style::pill(label, move || shown.get() == index)
             .accessibility_label(Some(SharedString::from(format!("Show the {label} screen"))))
-            .selected(selected)
             .px_3()
             .py_1()
-            .rounded_full()
-            .border_1()
-            .border_color(move || if selected() { theme().primary } else { theme().border })
-            .bg(move || if selected() { theme().primary } else { theme().card })
-            .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
             .on_press(move || shown.set(index))
-            .child(
-                text(*label)
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || {
-                        if selected() {
-                            theme().primary_foreground
-                        } else {
-                            theme().foreground
-                        }
-                    }),
-            )
     });
     view()
         .gap_3()

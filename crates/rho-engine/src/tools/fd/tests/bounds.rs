@@ -1,11 +1,12 @@
 use super::{find, fixture};
-use crate::test_support::{assert_invalid_pattern, assert_timeout_error, outside_workspace_file};
+use crate::test_support::{assert_invalid_pattern, assert_timeout_error, search_outside_workspace};
 use crate::tools::fd::entry::format_results;
 use crate::tools::fd::entry::{FdEntry, FdFormat};
 use crate::tools::fd::{FdArgs, FdTool};
 use crate::tools::listing::{Collected, PageRequest};
 use crate::tools::types::generated_schema;
 use rho_test_support::TestDir;
+use test_case::test_case;
 
 fn file(relative: String) -> FdEntry {
     FdEntry {
@@ -47,39 +48,19 @@ async fn directories_without_listed_entries_stay_listed() {
     assert_eq!(result.content, "2 paths\n\n./\n  empty/\nsrc/ui/\n  widget.rs");
 }
 
+#[test_case(None, Some(2), "./\n  README.md\nsrc/\n  lib.rs\n\n[showing paths 1-2 of 4; next page: offset=2]"; "limit pages with the next offset")]
+#[test_case(Some(2), Some(1), "src/\n  main.rs\n\n[showing paths 3-3 of 4; next page: offset=3]"; "offset continues and repeats the directory header")]
+#[test_case(None, Some(0), "./\n  README.md\n\n[showing paths 1-1 of 4; next page: offset=1]"; "limit clamps to at least one")]
 #[tokio::test]
-async fn limit_pages_with_the_next_offset() {
-    let dir = fixture();
-    let result = find(&dir, ".", |args| args.limit = Some(2)).await;
-    assert!(!result.is_error);
-    assert_eq!(
-        result.content,
-        "4 paths\n\n./\n  README.md\nsrc/\n  lib.rs\n\n[showing paths 1-2 of 4; next page: offset=2]"
-    );
-}
-
-#[tokio::test]
-async fn offset_continues_and_repeats_the_directory_header() {
+async fn pages_follow_offset_and_limit(offset: Option<usize>, limit: Option<usize>, page: &str) {
     let dir = fixture();
     let result = find(&dir, ".", |args| {
-        args.offset = Some(2);
-        args.limit = Some(1);
+        args.offset = offset;
+        args.limit = limit;
     })
     .await;
-    assert_eq!(
-        result.content,
-        "4 paths\n\nsrc/\n  main.rs\n\n[showing paths 3-3 of 4; next page: offset=3]"
-    );
-}
-
-#[tokio::test]
-async fn limit_clamps_to_at_least_one() {
-    let dir = fixture();
-    let result = find(&dir, ".", |args| args.limit = Some(0)).await;
-    assert_eq!(
-        result.content,
-        "4 paths\n\n./\n  README.md\n\n[showing paths 1-1 of 4; next page: offset=1]"
-    );
+    assert!(!result.is_error);
+    assert_eq!(result.content, format!("4 paths\n\n{page}"));
 }
 
 #[test]
@@ -144,13 +125,6 @@ async fn depth_counts_from_the_search_path_without_listing_it() {
 }
 
 #[tokio::test]
-async fn file_path_lists_that_file() {
-    let dir = fixture();
-    let result = find(&dir, ".", |args| args.path = Some("src/lib.rs".to_string())).await;
-    assert_eq!(result.content, "1 path\n\nsrc/\n  lib.rs");
-}
-
-#[tokio::test]
 async fn invalid_regex_names_the_pattern() {
     let dir = fixture();
     let result = find(&dir, "(", |_| {}).await;
@@ -160,10 +134,10 @@ async fn invalid_regex_names_the_pattern() {
 #[tokio::test]
 async fn path_outside_workspace_is_searched_successfully() {
     let dir = fixture();
-    let outside = outside_workspace_file("external.txt", "external");
-    let outside_path = outside.to_str().unwrap().to_string();
-    let result = find(&dir, "external", |args| args.path = Some(outside_path)).await;
-    assert!(!result.is_error);
+    let result = search_outside_workspace("external", async |path| {
+        find(&dir, "external", |args| args.path = Some(path)).await
+    })
+    .await;
     assert!(result.content.contains("  external.txt"));
 }
 
@@ -181,12 +155,14 @@ async fn missing_path_errors_without_panicking() {
     );
 }
 
+#[test_case(".", "src/lib.rs", "src/\n  lib.rs"; "file path lists that file")]
+#[test_case("widget", "src", "src/ui/\n  widget.rs"; "directory path scopes results to a subtree")]
 #[tokio::test]
-async fn path_scopes_results_to_a_subtree() {
+async fn path_scopes_results(pattern: &str, path: &str, listing: &str) {
     let dir = fixture();
-    let result = find(&dir, "widget", |args| args.path = Some("src".to_string())).await;
+    let result = find(&dir, pattern, |args| args.path = Some(path.to_string())).await;
     assert!(!result.is_error);
-    assert_eq!(result.content, "1 path\n\nsrc/ui/\n  widget.rs");
+    assert_eq!(result.content, format!("1 path\n\n{listing}"));
 }
 
 #[test]

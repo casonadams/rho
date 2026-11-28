@@ -304,25 +304,15 @@ mod tests {
         gz.finish().unwrap()
     }
 
-    async fn serve_raw_json(mut stream: tokio::net::TcpStream, body: &str) {
+    async fn serve_raw(mut stream: tokio::net::TcpStream, extra_headers: &str, body: &[u8]) {
         let mut buf = [0u8; 1024];
         let _ = stream.read(&mut buf).await;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        let head = format!(
+            "HTTP/1.1 200 OK\r\n{extra_headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         );
-        let _ = stream.write_all(resp.as_bytes()).await;
-    }
-
-    async fn serve_raw_bytes(mut stream: tokio::net::TcpStream, bytes: &[u8]) {
-        let mut buf = [0u8; 1024];
-        let _ = stream.read(&mut buf).await;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            bytes.len()
-        );
-        let _ = stream.write_all(resp.as_bytes()).await;
-        let _ = stream.write_all(bytes).await;
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(body).await;
     }
 
     #[tokio::test]
@@ -342,10 +332,10 @@ mod tests {
         let fake_tar_clone = Arc::clone(&fake_tar_arc);
         tokio::spawn(async move {
             if let Ok((stream, _)) = listener.accept().await {
-                serve_raw_json(stream, &body).await;
+                serve_raw(stream, "Content-Type: application/json\r\n", body.as_bytes()).await;
             }
             if let Ok((stream, _)) = listener.accept().await {
-                serve_raw_bytes(stream, &fake_tar_clone).await;
+                serve_raw(stream, "", &fake_tar_clone).await;
             }
         });
 

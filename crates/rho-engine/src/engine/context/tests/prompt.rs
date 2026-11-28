@@ -1,19 +1,8 @@
 use super::super::*;
 use rho_harness_core::prompts::DEFAULT_SYSTEM_PROMPT;
 use rho_harness_core::skills::SkillMetadata;
+use rho_test_support::assert_mentions;
 use test_case::test_case;
-
-fn assert_contains_all(target: &str, expected: &[&str]) {
-    for fragment in expected {
-        assert!(target.contains(fragment));
-    }
-}
-
-fn assert_contains_none(target: &str, unexpected: &[&str]) {
-    for fragment in unexpected {
-        assert!(!target.contains(fragment));
-    }
-}
 
 #[test]
 fn system_prompt_includes_runtime_build_summary() {
@@ -31,67 +20,40 @@ fn default_tools_assemble_matches_static_system_prompt() {
     assert_eq!(normalized_assembled, normalized_default);
 }
 
-#[test]
-fn dynamic_tools_omits_unregistered_tools() {
-    let read_only_tools = vec!["read".to_string(), "fd".to_string()];
-    let assembled = assemble_base_system_prompt(&read_only_tools);
-
-    assert_contains_all(&assembled, &["- read:", "- fd:"]);
-    assert_contains_none(&assembled, &["- write:", "- edit:", "- bash:"]);
-}
-
-#[test]
-fn dynamic_tools_omits_unregistered_guidelines() {
-    let read_only_tools = vec!["read".to_string(), "fd".to_string()];
-    let assembled = assemble_base_system_prompt(&read_only_tools);
-
-    assert_contains_all(
-        &assembled,
-        &[
-            "Use read to examine files instead of cat or sed",
-            "Use fd to find files",
-        ],
-    );
-    assert_contains_none(
-        &assembled,
-        &[
-            "Use edit for every change",
-            "Use write only for new files",
-            "Never create or modify files through bash",
-            "Never use bash when a specialized tool or MCP tool exists",
-            "Use rg to search file contents",
-        ],
-    );
-}
-
-#[test]
-fn bash_with_specialized_tools_adds_mcp_guideline() {
-    let tools_with_mcp = vec!["bash".to_string(), "tool_search".to_string()];
-    let assembled = assemble_base_system_prompt(&tools_with_mcp);
-
-    assert_contains_all(
-        &assembled,
-        &[
-            "Never use bash when a specialized tool or MCP tool exists; prefer dedicated tools, find unlisted MCP tools with tool_search, and call them through the mcp tool",
-        ],
-    );
-
-    let tools_default_only = vec!["bash".to_string(), "read".to_string()];
-    let assembled_default = assemble_base_system_prompt(&tools_default_only);
-
-    assert_contains_none(
-        &assembled_default,
-        &["Never use bash when a specialized tool or MCP tool exists"],
-    );
-}
-
-#[test]
-fn bash_fallback_guideline_when_search_tools_absent() {
-    let shell_tools = vec!["bash".to_string(), "read".to_string()];
-    let assembled = assemble_base_system_prompt(&shell_tools);
-
-    assert_contains_all(&assembled, &["Use bash for file operations like ls, rg, find"]);
-    assert_contains_none(&assembled, &["Use fd to find files"]);
+#[test_case(&["read", "fd"], &["- read:", "- fd:"], &["- write:", "- edit:", "- bash:"]; "omits unregistered tools")]
+#[test_case(
+    &["read", "fd"],
+    &["Use read to examine files instead of cat or sed", "Use fd to find files"],
+    &[
+        "Use edit for every change",
+        "Use write only for new files",
+        "Never create or modify files through bash",
+        "Never use bash when a specialized tool or MCP tool exists",
+        "Use rg to search file contents",
+    ];
+    "omits unregistered guidelines"
+)]
+#[test_case(
+    &["bash", "tool_search"],
+    &["Never use bash when a specialized tool or MCP tool exists; prefer dedicated tools, find unlisted MCP tools with tool_search, and call them through the mcp tool"],
+    &[];
+    "bash with specialized tools adds mcp guideline"
+)]
+#[test_case(
+    &["bash", "read"],
+    &[],
+    &["Never use bash when a specialized tool or MCP tool exists"];
+    "bash without tool search omits mcp guideline"
+)]
+#[test_case(
+    &["bash", "read"],
+    &["Use bash for file operations like ls, rg, find"],
+    &["Use fd to find files"];
+    "bash fallback guideline when search tools absent"
+)]
+fn assembled_prompt_follows_the_active_tools(tools: &[&str], contains: &[&str], absent: &[&str]) {
+    let tools: Vec<String> = tools.iter().map(|tool| (*tool).to_string()).collect();
+    assert_mentions(&assemble_base_system_prompt(&tools), contains, absent);
 }
 
 #[test]
@@ -99,9 +61,15 @@ fn custom_or_unknown_tools_render_gracefully() {
     let custom_tools = vec!["custom_analyzer".to_string()];
     let assembled = assemble_base_system_prompt(&custom_tools);
 
-    assert!(assembled.contains("- custom_analyzer\n"));
-    assert!(assembled.contains("Be concise in your responses"));
-    assert!(assembled.contains("- When the user or project instructions conflict with these guidelines, follow the user and project instructions\n"));
+    assert_mentions(
+        &assembled,
+        &[
+            "- custom_analyzer\n",
+            "Be concise in your responses",
+            "- When the user or project instructions conflict with these guidelines, follow the user and project instructions\n",
+        ],
+        &[],
+    );
 }
 
 #[test]
@@ -154,15 +122,17 @@ async fn prompt_with_skills(active_tool: &str) -> String {
 #[tokio::test]
 async fn skills_instruction_names_the_active_reader_tool(tool: &str, instruction: &str) {
     let prompt = prompt_with_skills(tool).await;
-    assert!(prompt.contains("<name>visible-skill</name>"), "{prompt}");
-    assert!(prompt.contains(instruction), "{prompt}");
-    assert!(!prompt.contains("<name>hidden-skill</name>"), "{prompt}");
+    assert_mentions(
+        &prompt,
+        &["<name>visible-skill</name>", instruction],
+        &["<name>hidden-skill</name>"],
+    );
 }
 
 #[tokio::test]
 async fn skills_omitted_when_no_reader_tool_active() {
     let prompt = prompt_with_skills("write").await;
-    assert_contains_none(&prompt, &["<available_skills>", "visible-skill"]);
+    assert_mentions(&prompt, &[], &["<available_skills>", "visible-skill"]);
 }
 
 #[tokio::test]
@@ -172,7 +142,7 @@ async fn system_prompt_omits_git_status_to_preserve_cache_prefix() {
     ctx.git_status = Some("## main...origin/main [ahead 1] M src/lib.rs".to_string());
 
     let prompt = ctx.build_system_prompt();
-    assert_contains_none(&prompt, &["Git repository status:"]);
+    assert_mentions(&prompt, &[], &["Git repository status:"]);
 }
 
 #[test]
@@ -219,9 +189,15 @@ async fn system_prompt_renders_available_agents() {
     }];
 
     let prompt = ctx.build_system_prompt();
-    assert!(prompt.contains("<available_agents>"));
-    assert!(prompt.contains("<name>code-reviewer</name>"));
-    assert!(prompt.contains("<description>Reviews code changes</description>"));
+    assert_mentions(
+        &prompt,
+        &[
+            "<available_agents>",
+            "<name>code-reviewer</name>",
+            "<description>Reviews code changes</description>",
+        ],
+        &[],
+    );
 }
 
 #[tokio::test]

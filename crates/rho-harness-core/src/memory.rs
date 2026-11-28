@@ -111,11 +111,9 @@ impl MemoryStore {
 
     fn raw(&self, scope: MemoryScope) -> Result<String, MemoryError> {
         let path = self.path(scope);
-        match std::fs::read_to_string(&path) {
-            Ok(content) => Ok(content),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
-            Err(source) => Err(MemoryError::Io { path, source }),
-        }
+        crate::fs::read_to_string_if_exists(&path)
+            .map(Option::unwrap_or_default)
+            .map_err(|source| MemoryError::Io { path, source })
     }
 
     /// Holds an exclusive lock on the scope's file while `change` reads and rewrites it, so two
@@ -312,6 +310,12 @@ mod tests {
         (dir, store)
     }
 
+    fn write_notes_file(store: &MemoryStore, scope: MemoryScope, content: &str) -> PathBuf {
+        let path = store.path(scope);
+        crate::test_support::write_file(&path, content);
+        path
+    }
+
     #[test_case("rotate sk-abcdefghijklmnop"; "short openai key")]
     #[test_case("rotate sk-abcdefghijklmnopqrs soon"; "openai key mid sentence")]
     #[test_case("secret_key=hunter2hunter2"; "secret key assignment")]
@@ -367,15 +371,14 @@ mod tests {
 
     #[test]
     fn a_full_scope_asks_for_stale_notes_to_be_removed() {
-        let (dir, store) = store();
-        std::fs::create_dir_all(dir.join("memory")).unwrap();
+        let (_dir, store) = store();
         let many: Vec<String> = (1..=MAX_NOTES).map(|i| format!("note {i}")).collect();
         let big: Vec<String> = (0..27)
             .map(|i| format!("{i:02} {}", "y".repeat(MAX_NOTE_CHARS - 3)))
             .collect();
         assert!(render_notes(&big).len() <= MAX_FILE_BYTES);
-        std::fs::write(store.path(MemoryScope::Global), render_notes(&many)).unwrap();
-        std::fs::write(store.path(MemoryScope::Project), render_notes(&big)).unwrap();
+        write_notes_file(&store, MemoryScope::Global, &render_notes(&many));
+        write_notes_file(&store, MemoryScope::Project, &render_notes(&big));
 
         for scope in [MemoryScope::Global, MemoryScope::Project] {
             let full = store.add(scope, "one more note").unwrap_err().to_string();
@@ -442,9 +445,11 @@ mod tests {
     #[test]
     fn non_bullet_lines_survive_add_and_remove() {
         let (_dir, store) = store();
-        let path = store.path(MemoryScope::Project);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "# My notes\n- first\nfree text\n- second\n").unwrap();
+        let path = write_notes_file(
+            &store,
+            MemoryScope::Project,
+            "# My notes\n- first\nfree text\n- second\n",
+        );
         store.add(MemoryScope::Project, "third").unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
@@ -460,9 +465,7 @@ mod tests {
     #[test]
     fn a_file_without_a_trailing_newline_gets_one_before_the_new_note() {
         let (_dir, store) = store();
-        let path = store.path(MemoryScope::Global);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(&path, "- first").unwrap();
+        let path = write_notes_file(&store, MemoryScope::Global, "- first");
         assert_eq!(store.add(MemoryScope::Global, "second").unwrap(), 2);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "- first\n- second\n");
     }
@@ -545,10 +548,8 @@ mod tests {
     #[test]
     fn hand_edited_files_load_within_the_limits_add_enforces() {
         let (_dir, store) = store();
-        let path = store.path(MemoryScope::Project);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         let many: Vec<String> = (0..80).map(|i| format!("note {i}")).collect();
-        std::fs::write(&path, render_notes(&many)).unwrap();
+        let path = write_notes_file(&store, MemoryScope::Project, &render_notes(&many));
         let loaded = store.loaded_notes(MemoryScope::Project).unwrap();
         assert_eq!((loaded.notes.len(), loaded.omitted), (MAX_NOTES, 30));
 

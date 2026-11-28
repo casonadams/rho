@@ -148,11 +148,17 @@ mod tests {
         assert_eq!(saved.as_str(), Some("one-at-a-time"));
     }
 
+    fn queue_with(mode: QueueMode, items: &[&'static str]) -> PendingMessageQueue<&'static str> {
+        let mut queue = PendingMessageQueue::new(mode);
+        for item in items {
+            queue.enqueue(*item).unwrap();
+        }
+        queue
+    }
+
     #[test]
     fn test_pending_message_queue_one_at_a_time() {
-        let mut queue = PendingMessageQueue::new(QueueMode::OneAtATime);
-        queue.enqueue("msg 1").unwrap();
-        queue.enqueue("msg 2").unwrap();
+        let mut queue = queue_with(QueueMode::OneAtATime, &["msg 1", "msg 2"]);
         assert_eq!(queue.drain(), vec!["msg 1"]);
         assert_eq!(queue.drain(), vec!["msg 2"]);
         assert!(queue.drain().is_empty());
@@ -175,10 +181,7 @@ mod tests {
 
     #[test]
     fn test_pending_message_queue_all() {
-        let mut queue = PendingMessageQueue::new(QueueMode::All);
-        queue.enqueue("msg 1").unwrap();
-        queue.enqueue("msg 2").unwrap();
-        queue.enqueue("msg 3").unwrap();
+        let mut queue = queue_with(QueueMode::All, &["msg 1", "msg 2", "msg 3"]);
 
         let drained = queue.drain();
         assert_eq!(drained, vec!["msg 1", "msg 2", "msg 3"]);

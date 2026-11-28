@@ -2,13 +2,18 @@ use crate::repl::interactive::InteractiveHistory;
 use crate::ui::interactive::NullBackend;
 use crate::ui::interactive::TerminalController;
 
-fn setup_history_and_controller(path: &std::path::Path) -> (InteractiveHistory, TerminalController<NullBackend>) {
-    let mut history = InteractiveHistory::with_file(10, path.to_path_buf()).unwrap();
+fn setup_history_and_controller() -> (
+    rho_test_support::TestDir,
+    InteractiveHistory,
+    TerminalController<NullBackend>,
+) {
+    let dir = rho_test_support::TestDir::new();
+    let mut history = InteractiveHistory::with_file(10, dir.join("history.txt")).unwrap();
     history.record("older").unwrap();
     history.record("newer\nsecond").unwrap();
     let mut controller = crate::repl::test_controller();
     controller.state_mut().editor_mut().set_text("draft\nline");
-    (history, controller)
+    (dir, history, controller)
 }
 
 fn step_previous(controller: &mut TerminalController<NullBackend>, history: &mut InteractiveHistory) -> String {
@@ -23,9 +28,7 @@ fn step_next(controller: &mut TerminalController<NullBackend>, history: &mut Int
 
 #[test]
 fn active_history_navigation_previous_steps() {
-    let dir = rho_test_support::TestDir::new();
-    let path = dir.join("history.txt");
-    let (mut history, mut controller) = setup_history_and_controller(&path);
+    let (_dir, mut history, mut controller) = setup_history_and_controller();
 
     assert_eq!(step_previous(&mut controller, &mut history), "draft\nline");
     assert_eq!(step_previous(&mut controller, &mut history), "newer\nsecond");
@@ -35,14 +38,11 @@ fn active_history_navigation_previous_steps() {
 
 #[test]
 fn active_history_navigation_next_restores_draft() {
-    let dir = rho_test_support::TestDir::new();
-    let path = dir.join("history.txt");
-    let (mut history, mut controller) = setup_history_and_controller(&path);
+    let (_dir, mut history, mut controller) = setup_history_and_controller();
 
-    step_previous(&mut controller, &mut history);
-    step_previous(&mut controller, &mut history);
-    step_previous(&mut controller, &mut history);
-    step_previous(&mut controller, &mut history);
+    for _ in 0..4 {
+        step_previous(&mut controller, &mut history);
+    }
 
     assert_eq!(step_next(&mut controller, &mut history), "newer\nsecond");
     assert_eq!(step_next(&mut controller, &mut history), "draft\nline");
@@ -78,27 +78,16 @@ fn test_ghost_text_acceptance_on_move_right() {
     assert_eq!(editor.ghost_text(), None);
 }
 
-fn sample_qa_tree() -> rho_harness_core::session::tree::SessionTree {
-    use rho_harness_core::session::tree::{SessionTree, TreeNodeData, TreeNodeKind};
-    let mut tree = SessionTree::new();
-    tree.add_node(TreeNodeData {
-        id: "turn-1".into(),
-        parent_id: None,
-        timestamp: chrono::Utc::now(),
-        kind: TreeNodeKind::UserTurn,
-        messages: vec![
+#[test]
+fn test_hydrate_session_transcript_populates_items() {
+    let tree = crate::repl::single_turn_tree(
+        "turn-1",
+        None,
+        vec![
             rho_harness_core::model::ChatMessage::user("What is life?"),
             rho_harness_core::model::ChatMessage::assistant("42"),
         ],
-        label: None,
-        metadata: None,
-    });
-    tree
-}
-
-#[test]
-fn test_hydrate_session_transcript_populates_items() {
-    let tree = sample_qa_tree();
+    );
     let mut controller = crate::repl::test_controller();
 
     super::super::navigation::hydrate_session_transcript(&mut controller, &tree).unwrap();
@@ -108,7 +97,6 @@ fn test_hydrate_session_transcript_populates_items() {
 #[test]
 fn a_resumed_session_shows_no_card_for_wait_calls() {
     use rho_harness_core::model::*;
-    use rho_harness_core::session::tree::{SessionTree, TreeNodeData, TreeNodeKind};
     let turn = |id: &str, tool: &str| {
         let call = ToolCall::new(id, ToolFunction::new(tool.to_string(), serde_json::json!({})));
         let result = ToolResult {
@@ -127,16 +115,7 @@ fn a_resumed_session_shows_no_card_for_wait_calls() {
             },
         ]
     };
-    let mut tree = SessionTree::new();
-    tree.add_node(TreeNodeData {
-        id: "turn-1".into(),
-        parent_id: None,
-        timestamp: chrono::Utc::now(),
-        kind: TreeNodeKind::UserTurn,
-        messages: [turn("c1", "wait"), turn("c2", "read")].concat(),
-        label: None,
-        metadata: None,
-    });
+    let tree = crate::repl::single_turn_tree("turn-1", None, [turn("c1", "wait"), turn("c2", "read")].concat());
     let mut controller = crate::repl::test_controller();
 
     super::super::navigation::hydrate_session_transcript(&mut controller, &tree).unwrap();

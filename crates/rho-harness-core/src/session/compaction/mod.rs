@@ -55,10 +55,7 @@ impl SessionManager {
                 ));
             }
             let node = create_compaction_node(state.tree.active_leaf_id.clone(), &summary, &metadata)?;
-            Ok(Planned {
-                records: vec![tree_node(state.next_sequence, session_id, node)],
-                output: (),
-            })
+            Ok(Planned::one(tree_node(state.next_sequence, session_id, node), ()))
         })
         .await
     }

@@ -191,11 +191,7 @@ impl TerminalApprovalSink {
         self.release_text_carry();
         self.ensure_reasoning_spinner();
         let plan = self.with_state(|state| {
-            let redacted = redact(
-                self.session_manager.as_ref(),
-                |session| session.redact_credentials_streamed(&mut state.reasoning_carry, text),
-                || text.to_string(),
-            );
+            let redacted = redact_streamed(self.session_manager.as_ref(), &mut state.reasoning_carry, text);
             update_reasoning_state(state, &redacted)
         });
         self.present_reasoning_plan(plan);
@@ -212,11 +208,7 @@ impl TerminalApprovalSink {
                 DisplayKind::Tool | DisplayKind::Thinking | DisplayKind::None
             );
             state.last_display = DisplayKind::Text;
-            let redacted = redact(
-                self.session_manager.as_ref(),
-                |session| session.redact_credentials_streamed(&mut state.text_carry, text),
-                || text.to_string(),
-            );
+            let redacted = redact_streamed(self.session_manager.as_ref(), &mut state.text_carry, text);
             (prefix_blank, redacted)
         });
         if prefix_blank {
@@ -347,15 +339,20 @@ impl TerminalApprovalSink {
     pub fn preview_tool_chunk(&self, chunk: &str) {
         let redacted = self.with_state(|state| {
             let preview = state.tool_preview.as_mut()?;
-            Some(redact(
+            Some(redact_streamed(
                 self.session_manager.as_ref(),
-                |session| session.redact_credentials_streamed(&mut preview.carry, chunk),
-                || chunk.to_string(),
+                &mut preview.carry,
+                chunk,
             ))
         });
-        let Some(redacted) = redacted else { return };
+        if let Some(redacted) = redacted {
+            self.stream_tool_output(&redacted);
+        }
+    }
+
+    fn stream_tool_output(&self, redacted: &str) {
         if !redacted.is_empty() {
-            self.presenter.stream_port().stream_chunk(&redacted);
+            self.presenter.stream_port().stream_chunk(redacted);
         }
     }
 
@@ -385,16 +382,9 @@ impl TerminalApprovalSink {
 /// reaches the presenter's port, which is the screen's card or the subagent's own record.
 impl ToolStreamSink for TerminalApprovalSink {
     fn tool_chunk(&self, chunk: String) {
-        let redacted = self.with_state(|state| {
-            redact(
-                self.session_manager.as_ref(),
-                |session| session.redact_credentials_streamed(&mut state.tool_output_carry, &chunk),
-                || chunk.clone(),
-            )
-        });
-        if !redacted.is_empty() {
-            self.presenter.stream_port().stream_chunk(&redacted);
-        }
+        let redacted = self
+            .with_state(|state| redact_streamed(self.session_manager.as_ref(), &mut state.tool_output_carry, &chunk));
+        self.stream_tool_output(&redacted);
     }
 }
 
@@ -413,6 +403,14 @@ fn redact<R>(
         Some(session) => apply(session),
         None => plain(),
     }
+}
+
+fn redact_streamed(session: Option<&SessionManager>, carry: &mut String, chunk: &str) -> String {
+    redact(
+        session,
+        |session| session.redact_credentials_streamed(carry, chunk),
+        || chunk.to_string(),
+    )
 }
 
 async fn append_tool_events(
@@ -455,6 +453,7 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use test_case::test_case;
 
+    #[derive(Default)]
     struct TrackingPresenter {
         idle_count: Arc<AtomicUsize>,
         active_tools: Arc<AtomicUsize>,
@@ -498,15 +497,50 @@ mod tests {
         }
     }
 
+    fn sink_with(
+        presenter: &Arc<dyn Presenter>,
+        session: SessionManager,
+        run_tracker: crate::engine::metrics::RunTracker,
+    ) -> Arc<TerminalApprovalSink> {
+        TerminalApprovalSink::new(presenter, TerminalSinkConfig { run_tracker }, session)
+    }
+
     fn new_test_sink(temp: &crate::test_support::TestDir, presenter: &Arc<dyn Presenter>) -> Arc<TerminalApprovalSink> {
-        let session = rho_harness_core::session::SessionManager::new(temp, None).unwrap();
-        TerminalApprovalSink::new(
-            presenter,
-            TerminalSinkConfig {
-                run_tracker: crate::engine::metrics::RunTracker::default(),
-            },
-            session,
-        )
+        let session = SessionManager::new(temp, None).unwrap();
+        sink_with(presenter, session, Default::default())
+    }
+
+    fn tracking_sink(temp: &crate::test_support::TestDir) -> Arc<TerminalApprovalSink> {
+        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter::default());
+        new_test_sink(temp, &presenter)
+    }
+
+    fn thinking_sink(temp: &crate::test_support::TestDir) -> (Arc<TerminalApprovalSink>, Arc<Mutex<Vec<String>>>) {
+        let thinking = Arc::new(Mutex::new(Vec::new()));
+        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
+            thinking: thinking.clone(),
+            ..Default::default()
+        });
+        (new_test_sink(temp, &presenter), thinking)
+    }
+
+    fn recording_sink_with_secret(
+        temp: &crate::test_support::TestDir,
+    ) -> (Arc<TerminalApprovalSink>, rho_harness_core::presentation::RecordingSink) {
+        use rho_harness_core::presentation::{RecordingSink, StructuredPresenter};
+        let recording = RecordingSink::new();
+        let presenter: Arc<dyn Presenter> = Arc::new(StructuredPresenter::recording(recording.clone()));
+        let session = SessionManager::new_with_secrets(temp, None, vec!["credential-sentinel".to_string()]).unwrap();
+        (sink_with(&presenter, session, Default::default()), recording)
+    }
+
+    fn finished<'a>(name: &'a str, arguments: &'a Value, output: &'a str) -> ToolFinishDetails<'a> {
+        ToolFinishDetails {
+            name,
+            arguments,
+            output,
+            is_error: false,
+        }
     }
 
     #[test]
@@ -528,12 +562,7 @@ mod tests {
         assert_eq!(idle_count.load(Ordering::SeqCst), 0);
         assert_eq!(active_tools.load(Ordering::SeqCst), 1);
 
-        sink.tool_finished(ToolFinishDetails {
-            name: "write",
-            arguments: &serde_json::json!({"path": "file.txt"}),
-            output: "ok",
-            is_error: false,
-        });
+        sink.tool_finished(finished("write", &serde_json::json!({"path": "file.txt"}), "ok"));
         assert_eq!(idle_count.load(Ordering::SeqCst), 0);
 
         sink.finish_spinner();
@@ -543,29 +572,16 @@ mod tests {
     #[test]
     fn overlapping_calls_to_the_same_tool_each_get_their_own_pending_entry() {
         let temp = crate::test_support::TestDir::new();
-        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
-            idle_count: Arc::default(),
-            active_tools: Arc::default(),
-            thinking: Arc::default(),
-        });
-        let sink = new_test_sink(&temp, &presenter);
+        let sink = tracking_sink(&temp);
         let args = serde_json::json!({"prompt": "p"});
-        fn finish<'a>(args: &'a Value, output: &'a str) -> ToolFinishDetails<'a> {
-            ToolFinishDetails {
-                name: "subagent",
-                arguments: args,
-                output,
-                is_error: false,
-            }
-        }
 
         sink.tool_start("subagent", &args);
         sink.tool_start("subagent", &args);
         assert_eq!(sink.state.lock().unwrap().pending["subagent"].len(), 2);
 
-        sink.tool_finished(finish(&args, "one"));
+        sink.tool_finished(finished("subagent", &args, "one"));
         assert_eq!(sink.state.lock().unwrap().pending["subagent"].len(), 1);
-        sink.tool_finished(finish(&args, "two"));
+        sink.tool_finished(finished("subagent", &args, "two"));
 
         let state = sink.state.lock().unwrap();
         assert!(state.pending["subagent"].is_empty());
@@ -575,23 +591,13 @@ mod tests {
     #[test]
     fn tool_results_are_still_recorded_after_a_panic_poisoned_the_sink_state() {
         let temp = crate::test_support::TestDir::new();
-        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
-            idle_count: Arc::default(),
-            active_tools: Arc::default(),
-            thinking: Arc::default(),
-        });
-        let sink = new_test_sink(&temp, &presenter);
+        let sink = tracking_sink(&temp);
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             let _guard = sink.state.lock().unwrap();
             panic!("poison the sink state");
         }));
 
-        sink.tool_finished(ToolFinishDetails {
-            name: "read",
-            arguments: &serde_json::json!({}),
-            output: "ok",
-            is_error: false,
-        });
+        sink.tool_finished(finished("read", &serde_json::json!({}), "ok"));
 
         assert_eq!(sink.completed().len(), 1);
     }
@@ -599,21 +605,11 @@ mod tests {
     #[test]
     fn denied_tool_calls_count_as_denials_in_run_metrics() {
         let temp = crate::test_support::TestDir::new();
-        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
-            idle_count: Arc::default(),
-            active_tools: Arc::default(),
-            thinking: Arc::default(),
-        });
+        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter::default());
         let tracker = crate::engine::metrics::RunTracker::default();
         tracker.start("model", crate::engine::metrics::PromptCacheKey::default());
-        let session = rho_harness_core::session::SessionManager::new(&temp, None).unwrap();
-        let sink = TerminalApprovalSink::new(
-            &presenter,
-            TerminalSinkConfig {
-                run_tracker: tracker.clone(),
-            },
-            session,
-        );
+        let session = SessionManager::new(&temp, None).unwrap();
+        let sink = sink_with(&presenter, session, tracker.clone());
 
         sink.tool_denied();
 
@@ -630,13 +626,7 @@ mod tests {
     #[test_case(["Done.", " Next"], "Done. Next"; "sentence end")]
     fn reasoning_deltas_are_joined_verbatim(deltas: [&str; 2], expected: &str) {
         let temp = crate::test_support::TestDir::new();
-        let thinking = Arc::new(Mutex::new(Vec::new()));
-        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
-            idle_count: Arc::default(),
-            active_tools: Arc::default(),
-            thinking: thinking.clone(),
-        });
-        let sink = new_test_sink(&temp, &presenter);
+        let (sink, thinking) = thinking_sink(&temp);
         for delta in deltas {
             sink.emit_reasoning(delta);
         }
@@ -646,23 +636,9 @@ mod tests {
 
     #[test]
     fn secrets_split_across_streamed_chunks_are_redacted() {
-        use rho_harness_core::presentation::{RecordingSink, StructuredPresenter, UiEvent};
+        use rho_harness_core::presentation::UiEvent;
         let temp = crate::test_support::TestDir::new();
-        let recording = RecordingSink::new();
-        let presenter: Arc<dyn Presenter> = Arc::new(StructuredPresenter::recording(recording.clone()));
-        let session = rho_harness_core::session::SessionManager::new_with_secrets(
-            &temp,
-            None,
-            vec!["credential-sentinel".to_string()],
-        )
-        .unwrap();
-        let sink = TerminalApprovalSink::new(
-            &presenter,
-            TerminalSinkConfig {
-                run_tracker: crate::engine::metrics::RunTracker::default(),
-            },
-            session,
-        );
+        let (sink, recording) = recording_sink_with_secret(&temp);
 
         sink.emit_reasoning("thinking about credential-");
         sink.emit_reasoning("sentinel now");
@@ -687,23 +663,9 @@ mod tests {
 
     #[test]
     fn secrets_split_across_a_running_tools_output_chunks_are_redacted() {
-        use rho_harness_core::presentation::{RecordingSink, StructuredPresenter, UiEvent};
+        use rho_harness_core::presentation::UiEvent;
         let temp = crate::test_support::TestDir::new();
-        let recording = RecordingSink::new();
-        let presenter: Arc<dyn Presenter> = Arc::new(StructuredPresenter::recording(recording.clone()));
-        let session = rho_harness_core::session::SessionManager::new_with_secrets(
-            &temp,
-            None,
-            vec!["credential-sentinel".to_string()],
-        )
-        .unwrap();
-        let sink = TerminalApprovalSink::new(
-            &presenter,
-            TerminalSinkConfig {
-                run_tracker: crate::engine::metrics::RunTracker::default(),
-            },
-            session,
-        );
+        let (sink, recording) = recording_sink_with_secret(&temp);
 
         sink.tool_chunk("key: credential-".to_string());
         sink.tool_chunk("sentinel done\n".to_string());
@@ -789,12 +751,7 @@ mod tests {
         sink.preview_tool("call-1", "write", &args);
         sink.tool_start("write", &args);
         sink.tool_start("read", &args);
-        sink.tool_finished(ToolFinishDetails {
-            name: "write",
-            arguments: &args,
-            output: "ok",
-            is_error: false,
-        });
+        sink.tool_finished(finished("write", &args, "ok"));
 
         assert_eq!(*reentrant.locked_during.lock().unwrap(), Vec::<&str>::new());
         assert_eq!(sink.completed().len(), 1);
@@ -803,13 +760,7 @@ mod tests {
     #[test]
     fn dropping_sink_flushes_buffered_reasoning() {
         let temp = crate::test_support::TestDir::new();
-        let thinking = Arc::new(Mutex::new(Vec::new()));
-        let presenter: Arc<dyn Presenter> = Arc::new(TrackingPresenter {
-            idle_count: Arc::default(),
-            active_tools: Arc::default(),
-            thinking: thinking.clone(),
-        });
-        let sink = new_test_sink(&temp, &presenter);
+        let (sink, thinking) = thinking_sink(&temp);
         sink.emit_reasoning("pondering");
         assert!(thinking.lock().unwrap().is_empty());
         drop(sink);

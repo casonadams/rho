@@ -1,14 +1,18 @@
 use super::*;
 
+fn round_trip_json(cred: &StoredCredential, secret: &str) -> String {
+    let json = serde_json::to_string(cred).unwrap();
+    let deserialized: StoredCredential = serde_json::from_str(&json).unwrap();
+    assert_eq!(&deserialized, cred);
+    assert_eq!(deserialized.raw_secret(), secret);
+    json
+}
+
 #[test]
 fn api_key_serialization_matches_pi_schema() {
     let cred = StoredCredential::api_key("sk-ant-test-1234");
-    let json = serde_json::to_string(&cred).unwrap();
+    let json = round_trip_json(&cred, "sk-ant-test-1234");
     assert_eq!(json, r#"{"type":"api_key","key":"sk-ant-test-1234"}"#);
-
-    let deserialized: StoredCredential = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized, cred);
-    assert_eq!(deserialized.raw_secret(), "sk-ant-test-1234");
 }
 
 fn check_oauth_json(json: &str) {
@@ -21,12 +25,8 @@ fn check_oauth_json(json: &str) {
 #[test]
 fn oauth_credential_serialization_matches_pi_schema() {
     let cred = StoredCredential::oauth("access_123", Some("refresh_456".into()), Some(1725301234000));
-    let json = serde_json::to_string(&cred).unwrap();
+    let json = round_trip_json(&cred, "access_123");
     check_oauth_json(&json);
-
-    let deserialized: StoredCredential = serde_json::from_str(&json).unwrap();
-    assert_eq!(deserialized, cred);
-    assert_eq!(deserialized.raw_secret(), "access_123");
 }
 
 #[test]

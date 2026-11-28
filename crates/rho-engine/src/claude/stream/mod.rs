@@ -10,9 +10,9 @@ use wire::{ContentBlockStartPayload, ContentDeltaPayload, SseMessage};
 
 use crate::engine::metrics::StructuralUsage;
 use crate::engine::metrics::types::nonzero;
-use crate::provider::adapter::{FinishReason, ModelStreamEvent};
-use crate::provider::sse::{SseEvents, SseLineDecoder, sse_line_feed};
-use rho_harness_core::model::{Reasoning, ReasoningContent, ToolCall, ToolFunction};
+use crate::provider::adapter::{FinishReason, ModelStreamEvent, streamed_tool_call};
+use crate::provider::sse::{SseEvents, SseLineDecoder, closed_before_terminal, sse_line_feed};
+use rho_harness_core::model::{Reasoning, ReasoningContent};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -204,9 +204,7 @@ impl SseParser {
         let Some(tool) = self.tool_uses.remove(&index) else {
             return;
         };
-        let args = crate::provider::adapter::parse_tool_arguments(&tool.input_json);
-        let call = ToolCall::new(tool.id, ToolFunction::new(tool.name, args));
-        events.push(Ok(ModelStreamEvent::ToolCall(call)));
+        events.push(Ok(streamed_tool_call(tool.id, tool.name, &tool.input_json)));
     }
 
     fn handle_block_stop(&mut self, index: usize, events: &mut SseEvents) {
@@ -228,11 +226,8 @@ impl crate::provider::sse::SseStreamParser for SseParser {
     }
 
     fn finish(&mut self) -> SseEvents {
-        if self.terminated {
-            return Vec::new();
-        }
-        vec![Err(rho_harness_core::error::AppError::Network(
-            "Claude stream closed before message_stop".to_string(),
-        ))]
+        closed_before_terminal(self.terminated, || {
+            "Claude stream closed before message_stop".to_string()
+        })
     }
 }

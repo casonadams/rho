@@ -465,8 +465,10 @@ mod tests {
         assert_eq!(items[1]["call_id"], "call-1");
     }
 
-    use crate::test_support::{ScriptedTokenProvider, serve_raw_http};
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use crate::test_support::{
+        ScriptedTokenProvider, UNAUTHORIZED_RESPONSE, assert_refreshes_once_after_401,
+        failure_after_401_with_failed_refresh, serve_raw_http,
+    };
 
     fn sample_completion_request() -> ModelCompletionRequest {
         ModelCompletionRequest {
@@ -489,16 +491,9 @@ mod tests {
         )
     }
 
-    fn unauthorized_response() -> String {
-        "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized".to_string()
-    }
-
-    async fn refreshing_client(responses: Vec<String>) -> (ChatGptClient, Arc<AtomicUsize>) {
-        let endpoint = serve_raw_http(responses).await;
-        let provider = ScriptedTokenProvider::new(Ok("initial-token"), Ok("token-refreshed"));
-        let refresh_count = provider.refresh_count.clone();
+    async fn open_with_provider(endpoint: String, provider: Arc<dyn TokenProvider>) -> HttpResult {
         let client = ChatGptClient::with_token_provider(provider, "gpt-5.4").with_endpoint(endpoint);
-        (client, refresh_count)
+        client.open_stream(&sample_completion_request()).await
     }
 
     #[tokio::test]
@@ -510,20 +505,11 @@ mod tests {
         assert_eq!(res.unwrap().status(), 200);
     }
 
+    #[test_case(sse_response(), None; "retry succeeds")]
+    #[test_case(UNAUTHORIZED_RESPONSE.to_string(), Some(401); "retry fails")]
     #[tokio::test]
-    async fn open_stream_401_retry_success() {
-        let (client, refresh_count) = refreshing_client(vec![unauthorized_response(), sse_response()]).await;
-        let res = client.open_stream(&sample_completion_request()).await;
-        assert!(res.is_ok());
-        assert_eq!(refresh_count.load(Ordering::SeqCst), 1);
-    }
-
-    #[tokio::test]
-    async fn open_stream_401_retry_fails() {
-        let (client, refresh_count) = refreshing_client(vec![unauthorized_response(), unauthorized_response()]).await;
-        let err = client.open_stream(&sample_completion_request()).await.unwrap_err();
-        assert_eq!(err.status_code(), Some(401));
-        assert_eq!(refresh_count.load(Ordering::SeqCst), 1);
+    async fn open_stream_refreshes_once_after_401(retry_response: String, expected_status: Option<u16>) {
+        assert_refreshes_once_after_401(&retry_response, expected_status, open_with_provider).await;
     }
 
     #[tokio::test]
@@ -539,12 +525,7 @@ mod tests {
 
     #[tokio::test]
     async fn open_stream_force_refresh_fails() {
-        let resp401 =
-            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized".to_string();
-        let endpoint = serve_raw_http(vec![resp401]).await;
-        let provider = ScriptedTokenProvider::new(Ok("initial-token"), Err("refresh failed"));
-        let client = ChatGptClient::with_token_provider(provider, "gpt-5.4").with_endpoint(endpoint);
-        let err = client.open_stream(&sample_completion_request()).await.unwrap_err();
+        let err = failure_after_401_with_failed_refresh("refresh failed", open_with_provider).await;
         assert_eq!(err, HttpFailure::Local("refresh failed".to_string()));
         let shown = crate::http::friendly_oauth_error("ChatGPT", "chatgpt", err.status_code(), err.body());
         assert!(

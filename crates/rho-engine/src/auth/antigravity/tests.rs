@@ -91,26 +91,12 @@ async fn exchange_refresh_token_keeps_account_and_previous_refresh_when_not_rota
     body: &str,
     expected_refresh: &str,
 ) {
-    let token_url = crate::test_support::serve_http(vec![("200 OK", body.to_string())]).await;
-    let account = crate::auth::oauth::OAuthAccount {
-        id: Some("project-1".to_string()),
-        email: Some("dev@example.com".to_string()),
-    };
-    let cred = exchange_refresh_token(&token_url, "1//old-refresh".to_string(), account)
-        .await
-        .unwrap();
-    let StoredCredential::OAuth {
-        access_token,
-        refresh_token,
-        account_id,
-        account_email,
-        ..
-    } = cred
-    else {
-        panic!("expected OAuth credential");
-    };
-    assert_eq!(access_token, "ya29.refreshed");
-    assert_eq!(refresh_token.as_deref(), Some(expected_refresh));
-    assert_eq!(account_id.as_deref(), Some("project-1"));
-    assert_eq!(account_email.as_deref(), Some("dev@example.com"));
+    crate::test_support::assert_refresh_keeps_account(
+        body,
+        "1//old-refresh",
+        "ya29.refreshed",
+        expected_refresh,
+        exchange_refresh_token,
+    )
+    .await;
 }

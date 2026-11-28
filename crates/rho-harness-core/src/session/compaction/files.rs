@@ -11,26 +11,27 @@ pub fn normalize_path(path: &str) -> String {
     stripped.to_string()
 }
 
-fn extract_path(arguments: &Value) -> Option<String> {
-    if let Some(obj) = arguments.as_object() {
-        crate::args::target_path(arguments)
-            .or_else(|| obj.get("file").and_then(|v| v.as_str()))
-            .map(str::to_string)
-    } else if let Some(s) = arguments.as_str() {
-        if let Ok(val) = serde_json::from_str::<Value>(s) {
-            return extract_path(&val);
-        }
-        None
-    } else {
-        None
+pub(super) fn tool_call_arg(arguments: &Value, pick: fn(&Value) -> Option<&str>) -> Option<String> {
+    match arguments {
+        Value::Object(_) => pick(arguments).map(str::to_string),
+        Value::String(s) => serde_json::from_str::<Value>(s)
+            .ok()
+            .and_then(|val| tool_call_arg(&val, pick)),
+        _ => None,
     }
+}
+
+pub(super) fn extract_path(arguments: &Value) -> Option<String> {
+    tool_call_arg(arguments, |args| {
+        crate::args::target_path(args).or_else(|| args.get("file")?.as_str())
+    })
 }
 
 fn is_read_tool(name: &str) -> bool {
     name == "read" || name.ends_with(":read")
 }
 
-fn is_write_or_edit_tool(name: &str) -> bool {
+pub(super) fn is_write_or_edit_tool(name: &str) -> bool {
     name == "write" || name.ends_with(":write") || name == "edit" || name.ends_with(":edit")
 }
 

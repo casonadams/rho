@@ -16,11 +16,11 @@ use rho_harness_core::provider::ModelRoute;
 use test_case::test_case;
 
 fn send_modal_key(c: &mut TerminalController<NullBackend>, code: KeyCode) -> ModalKeyResult {
-    handle_modal_key(c, KeyEvent::new(code, KeyModifiers::NONE), &mut None).unwrap()
+    send_modal_event(c, KeyEvent::new(code, KeyModifiers::NONE))
 }
 
 fn send_modal_char(c: &mut TerminalController<NullBackend>, ch: char) -> ModalKeyResult {
-    handle_modal_key(c, KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE), &mut None).unwrap()
+    send_modal_key(c, KeyCode::Char(ch))
 }
 
 fn setup_model_selector_session(config_dir: std::path::PathBuf) -> crate::repl::ReplSession {
@@ -47,11 +47,7 @@ fn model_selector_modal_filtering() {
 
     super::super::modal::open_model_selector(&session, &mut controller);
     assert_eq!(controller.state().active_modal().unwrap().title, "Select Model");
-    let key = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::NONE);
-    assert_eq!(
-        super::super::modal::handle_modal_key(&mut controller, key, &mut None).unwrap(),
-        super::super::modal::ModalKeyResult::Handled
-    );
+    assert_eq!(send_modal_char(&mut controller, 's'), ModalKeyResult::Handled);
     assert_eq!(controller.state().active_modal().unwrap().filter_query, "s");
 }
 
@@ -108,16 +104,41 @@ fn model_selector_fills_in_as_provider_lists_arrive() {
     assert_eq!(labels, ["claude/claude-opus-5"]);
 }
 
+fn settings_modal(model: Option<&str>, thinking: Option<&str>) -> TerminalController<NullBackend> {
+    let mut controller = crate::repl::test_controller();
+    super::super::modal::open_settings_selector(model, None, thinking, &mut controller);
+    controller
+}
+
+fn send_modal_event(c: &mut TerminalController<NullBackend>, key: KeyEvent) -> ModalKeyResult {
+    handle_modal_key(c, key, &mut None).unwrap()
+}
+
+fn jump_to_row(c: &mut TerminalController<NullBackend>, digit: char, index: usize) {
+    send_modal_char(c, digit);
+    assert_eq!(c.state().active_modal().unwrap().selected, index);
+}
+
+fn row_description(c: &TerminalController<NullBackend>, index: usize) -> Option<&str> {
+    c.state().active_modal().unwrap().options[index].description.as_deref()
+}
+
+fn thinking_selected(level: &str) -> ModalKeyResult {
+    ModalKeyResult::ThinkingLevelSelected {
+        level: Some(level.to_string()),
+        save_as_default: true,
+    }
+}
+
 #[test]
 fn settings_selector_modal_toggles_block_style() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
+    let mut controller = settings_modal(None, None);
     assert_eq!(controller.state().active_modal().unwrap().selected, 0);
 
     let res = send_modal_key(&mut controller, KeyCode::Enter);
     assert_eq!(
         res,
-        super::super::modal::ModalKeyResult::BlockStyleToggled {
+        ModalKeyResult::BlockStyleToggled {
             style: "solid".to_string()
         }
     );
@@ -126,28 +147,22 @@ fn settings_selector_modal_toggles_block_style() {
 
 #[test]
 fn settings_selector_modal_opens_tools_menu() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
-
-    let modal = controller.state_mut().active_modal_mut().unwrap();
-    modal.selected = 8;
+    let mut controller = settings_modal(None, None);
+    controller.state_mut().active_modal_mut().unwrap().selected = 8;
 
     let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(res, super::super::modal::ModalKeyResult::OpenToolsMenu);
+    assert_eq!(res, ModalKeyResult::OpenToolsMenu);
 }
 
 #[test]
 fn settings_selector_modal_toggles_cursor_mode() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
-    let key7 = KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key7, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 6);
+    let mut controller = settings_modal(None, None);
+    jump_to_row(&mut controller, '7', 6);
 
     let res = send_modal_key(&mut controller, KeyCode::Enter);
     assert_eq!(
         res,
-        super::super::modal::ModalKeyResult::CursorToggled {
+        ModalKeyResult::CursorToggled {
             cursor: "software".to_string()
         }
     );
@@ -156,50 +171,44 @@ fn settings_selector_modal_toggles_cursor_mode() {
 
 #[test]
 fn settings_selector_modal_opens_models_menu() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(Some("claude-3-7-sonnet"), None, Some("medium"), &mut controller);
+    let mut controller = settings_modal(Some("claude-3-7-sonnet"), Some("medium"));
     controller.state_mut().active_modal_mut().unwrap().selected = 7;
-    assert_eq!(
-        controller.state().active_modal().unwrap().options[7]
-            .description
-            .as_deref(),
-        Some("claude-3-7-sonnet  ›")
-    );
+    assert_eq!(row_description(&controller, 7), Some("claude-3-7-sonnet  ›"));
     assert_eq!(
         send_modal_key(&mut controller, KeyCode::Enter),
-        super::super::modal::ModalKeyResult::OpenModelsMenu
+        ModalKeyResult::OpenModelsMenu
     );
 }
 
 #[test]
 fn settings_selector_modal_cycles_thinking_effort() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(Some("claude-3-7-sonnet"), None, Some("medium"), &mut controller);
-    let key3 = KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key3, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 2);
-    assert_eq!(
-        controller.state().active_modal().unwrap().options[2]
-            .description
-            .as_deref(),
-        Some("medium")
-    );
+    let mut controller = settings_modal(Some("claude-3-7-sonnet"), Some("medium"));
+    jump_to_row(&mut controller, '3', 2);
+    assert_eq!(row_description(&controller, 2), Some("medium"));
     assert_eq!(
         send_modal_key(&mut controller, KeyCode::Enter),
-        super::super::modal::ModalKeyResult::ThinkingLevelSelected {
-            level: Some("high".to_string()),
-            save_as_default: true,
-        }
+        thinking_selected("high")
     );
-    assert_eq!(
-        controller.state().active_modal().unwrap().options[2]
-            .description
-            .as_deref(),
-        Some("high")
-    );
+    assert_eq!(row_description(&controller, 2), Some("high"));
 }
 
-fn assert_settings_row_toggles(
+#[test_case(
+    '4',
+    3,
+    ModalKeyResult::ThinkingOutputToggled { hidden: true },
+    "Hidden",
+    |c| c.state().hide_thinking();
+    "thinking output"
+)]
+#[test_case(
+    '5',
+    4,
+    ModalKeyResult::ToolOutputToggled { expanded: true },
+    "Expanded",
+    |c| c.state().tools_expanded();
+    "tools expanded"
+)]
+fn settings_selector_modal_toggles_display_row(
     digit: char,
     index: usize,
     toggled: ModalKeyResult,
@@ -209,150 +218,57 @@ fn assert_settings_row_toggles(
     let mut controller = crate::repl::test_controller();
     assert!(!is_on(&controller));
     super::super::modal::open_settings_selector(None, None, None, &mut controller);
-    send_modal_char(&mut controller, digit);
-    assert_eq!(controller.state().active_modal().unwrap().selected, index);
+    jump_to_row(&mut controller, digit, index);
     assert_eq!(send_modal_key(&mut controller, KeyCode::Enter), toggled);
     assert!(is_on(&controller));
-    assert!(
-        controller.state().active_modal().unwrap().options[index]
-            .description
-            .as_ref()
-            .unwrap()
-            .contains(marker)
-    );
-}
-
-#[test]
-fn settings_selector_modal_toggles_thinking_output() {
-    assert_settings_row_toggles(
-        '4',
-        3,
-        super::super::modal::ModalKeyResult::ThinkingOutputToggled { hidden: true },
-        "Hidden",
-        |c| c.state().hide_thinking(),
-    );
-}
-
-#[test]
-fn settings_selector_modal_toggles_tools_expanded() {
-    assert_settings_row_toggles(
-        '5',
-        4,
-        super::super::modal::ModalKeyResult::ToolOutputToggled { expanded: true },
-        "Expanded",
-        |c| c.state().tools_expanded(),
-    );
+    assert!(row_description(&controller, index).unwrap().contains(marker));
 }
 
 #[test]
 fn settings_selector_modal_toggles_box_responses_and_labels() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
+    let mut controller = settings_modal(None, None);
 
-    // Jump to Box Responses (digit 2 -> index 1)
-    let key2 = KeyEvent::new(KeyCode::Char('2'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key2, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 1);
-
+    jump_to_row(&mut controller, '2', 1);
     let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::AgentBoxToggled { boxed: true }
-    );
+    assert_eq!(res, ModalKeyResult::AgentBoxToggled { boxed: true });
     assert!(controller.block_agent_output());
 
-    // Jump to Version Banner (digit 6 -> index 5)
-    let key6 = KeyEvent::new(KeyCode::Char('6'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key6, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 5);
-
+    jump_to_row(&mut controller, '6', 5);
     let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::ShowLabelToggled { shown: true }
-    );
+    assert_eq!(res, ModalKeyResult::ShowLabelToggled { shown: true });
     assert!(controller.state().show_label());
 }
 
 #[test]
 fn settings_selector_modal_arrows_step_thinking_effort() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, Some("medium"), &mut controller);
-    let key3 = KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key3, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 2);
+    let mut controller = settings_modal(None, Some("medium"));
+    jump_to_row(&mut controller, '3', 2);
 
-    // Left arrow goes backward (medium -> low)
-    let res = super::super::modal::handle_modal_key(
-        &mut controller,
-        KeyEvent::new(KeyCode::Left, KeyModifiers::NONE),
-        &mut None,
-    )
-    .unwrap();
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::ThinkingLevelSelected {
-            level: Some("low".to_string()),
-            save_as_default: true,
-        }
-    );
-    assert_eq!(
-        controller.state().active_modal().unwrap().options[2]
-            .description
-            .as_deref(),
-        Some("low")
-    );
+    let res = send_modal_key(&mut controller, KeyCode::Left);
+    assert_eq!(res, thinking_selected("low"));
+    assert_eq!(row_description(&controller, 2), Some("low"));
 
-    // Right arrow goes forward (low -> medium)
-    let res = super::super::modal::handle_modal_key(
-        &mut controller,
-        KeyEvent::new(KeyCode::Right, KeyModifiers::NONE),
-        &mut None,
-    )
-    .unwrap();
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::ThinkingLevelSelected {
-            level: Some("medium".to_string()),
-            save_as_default: true,
-        }
-    );
+    let res = send_modal_key(&mut controller, KeyCode::Right);
+    assert_eq!(res, thinking_selected("medium"));
 }
 
 #[test]
 fn settings_selector_modal_ctrl_s_saves_thinking_as_default() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, Some("high"), &mut controller);
-    let key3 = KeyEvent::new(KeyCode::Char('3'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key3, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 2);
+    let mut controller = settings_modal(None, Some("high"));
+    jump_to_row(&mut controller, '3', 2);
 
     let ctrl_s = KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL);
-    let res = super::super::modal::handle_modal_key(&mut controller, ctrl_s, &mut None).unwrap();
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::ThinkingLevelSelected {
-            level: Some("high".to_string()),
-            save_as_default: true,
-        }
-    );
+    let res = send_modal_event(&mut controller, ctrl_s);
+    assert_eq!(res, thinking_selected("high"));
 }
 
 #[test]
 fn settings_selector_modal_digit_jump_navigates() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
+    let mut controller = settings_modal(None, None);
     assert_eq!(controller.state().active_modal().unwrap().selected, 0);
 
-    // Press '7' jumps to Tool Output (index 6)
-    let key7 = KeyEvent::new(KeyCode::Char('7'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key7, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 6);
-
-    // Press '1' jumps back to Agent Box Output (index 0)
-    let key1 = KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE);
-    let _ = super::super::modal::handle_modal_key(&mut controller, key1, &mut None).unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().selected, 0);
+    jump_to_row(&mut controller, '7', 6);
+    jump_to_row(&mut controller, '1', 0);
 }
 
 fn release_key(code: KeyCode) -> KeyEvent {
@@ -366,18 +282,17 @@ fn release_key(code: KeyCode) -> KeyEvent {
 
 #[test]
 fn modal_key_handler_ignores_key_release_events() {
-    let mut controller = crate::repl::test_controller();
-    super::super::modal::open_settings_selector(None, None, None, &mut controller);
+    let mut controller = settings_modal(None, None);
     assert_eq!(controller.state().active_modal().unwrap().selected, 0);
 
-    let res = super::super::modal::handle_modal_key(&mut controller, release_key(KeyCode::Down), &mut None).unwrap();
+    let res = send_modal_event(&mut controller, release_key(KeyCode::Down));
     assert_eq!(
         (res, controller.state().active_modal().unwrap().selected),
-        (super::super::modal::ModalKeyResult::Handled, 0)
+        (ModalKeyResult::Handled, 0)
     );
 
-    let res = super::super::modal::handle_modal_key(&mut controller, release_key(KeyCode::Enter), &mut None).unwrap();
-    assert_eq!(res, super::super::modal::ModalKeyResult::Handled);
+    let res = send_modal_event(&mut controller, release_key(KeyCode::Enter));
+    assert_eq!(res, ModalKeyResult::Handled);
     assert!(controller.state().active_modal().is_some() && !controller.state().hide_thinking());
 }
 
@@ -594,14 +509,13 @@ fn help_modal_enter_on_command_returns_command_selected() {
     let mut controller = crate::repl::test_controller();
     open_help_selector(&mut controller);
 
-    let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(
-        res,
+    assert_key_closes_modal(
+        controller,
+        KeyCode::Enter,
         ModalKeyResult::HelpCommandSelected {
-            command: "/settings".to_string()
-        }
+            command: "/settings".to_string(),
+        },
     );
-    assert!(controller.state().active_modal().is_none());
 }
 
 #[test]
@@ -619,12 +533,12 @@ fn help_modal_esc_and_ctrl_c_dismiss() {
     assert_eq!(controller.state().active_modal().unwrap().filter_query, "x");
 
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    let res = handle_modal_key(&mut controller, ctrl_c, &mut None).unwrap();
+    let res = send_modal_event(&mut controller, ctrl_c);
     assert_eq!(res, ModalKeyResult::Handled);
     assert_eq!(controller.state().active_modal().unwrap().filter_query, "");
     assert!(controller.state().active_modal().is_some());
 
-    let res = handle_modal_key(&mut controller, ctrl_c, &mut None).unwrap();
+    let res = send_modal_event(&mut controller, ctrl_c);
     assert_eq!(res, ModalKeyResult::Handled);
     assert!(controller.state().active_modal().is_none());
 }
@@ -667,15 +581,22 @@ fn login_selector_opens_with_clean_title_and_search() {
     assert_contains_providers(modal);
 }
 
+fn option_description<'a>(modal: &'a crate::ui::interactive::ModalState, label: &str) -> &'a str {
+    let option = modal.options.iter().find(|o| o.label.trim() == label).unwrap();
+    option.description.as_deref().unwrap()
+}
+
+fn assert_key_closes_modal(mut controller: TerminalController<NullBackend>, code: KeyCode, expected: ModalKeyResult) {
+    assert_eq!(send_modal_key(&mut controller, code), expected);
+    assert!(controller.state().active_modal().is_none());
+}
+
 #[test]
 fn login_selector_marks_configured_providers_with_check() {
     let (controller, _temp) = setup_login_controller("claude");
     let modal = controller.state().active_modal().unwrap();
-    let anthropic_opt = modal.options.iter().find(|o| o.label.trim() == "anthropic").unwrap();
-    assert!(anthropic_opt.description.as_deref().unwrap().contains('✓'));
-
-    let openai_opt = modal.options.iter().find(|o| o.label.trim() == "openai").unwrap();
-    assert!(!openai_opt.description.as_deref().unwrap().contains('✓'));
+    assert!(option_description(modal, "anthropic").contains('✓'));
+    assert!(!option_description(modal, "openai").contains('✓'));
 }
 
 #[test]
@@ -751,23 +672,20 @@ fn login_selector_filters_with_fuzzy_search() {
 
 #[test]
 fn login_selector_selects_on_enter() {
-    let (mut controller, _temp) = setup_login_controller("claude");
-    let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(
-        res,
+    let (controller, _temp) = setup_login_controller("claude");
+    assert_key_closes_modal(
+        controller,
+        KeyCode::Enter,
         ModalKeyResult::LoginProviderSelected {
             provider: "claude".to_string(),
-        }
+        },
     );
-    assert!(controller.state().active_modal().is_none());
 }
 
 #[test]
 fn login_selector_cancels_on_esc() {
-    let (mut controller, _temp) = setup_login_controller("claude");
-    let res = send_modal_key(&mut controller, KeyCode::Esc);
-    assert_eq!(res, ModalKeyResult::Handled);
-    assert!(controller.state().active_modal().is_none());
+    let (controller, _temp) = setup_login_controller("claude");
+    assert_key_closes_modal(controller, KeyCode::Esc, ModalKeyResult::Handled);
 }
 
 #[tokio::test]
@@ -839,13 +757,11 @@ fn mcp_selector_opens_with_configured_servers() {
     let modal = controller.state().active_modal().unwrap();
     assert_eq!(modal.title, "Model Context Protocol");
     assert_eq!(modal.options.len(), 2);
-    let remote = modal.options.iter().find(|o| o.label.trim() == "remote_tool").unwrap();
     assert_eq!(
-        remote.description.as_deref(),
-        Some("[http] https://example.com/mcp · not signed in  (off)")
+        option_description(modal, "remote_tool"),
+        "[http] https://example.com/mcp · not signed in  (off)"
     );
-    let local = modal.options.iter().find(|o| o.label.trim() == "filesystem").unwrap();
-    assert!(!local.description.as_deref().unwrap().contains("sign"));
+    assert!(!option_description(modal, "filesystem").contains("sign"));
 }
 
 #[test]
@@ -880,22 +796,18 @@ fn mcp_selector_navigates_and_toggles() {
     let _ = send_modal_key(&mut controller, KeyCode::Down);
     assert_eq!(controller.state().active_modal().unwrap().selected, 1);
 
-    let res = send_modal_key(&mut controller, KeyCode::Enter);
-    assert_eq!(
-        res,
+    assert_key_closes_modal(
+        controller,
+        KeyCode::Enter,
         ModalKeyResult::McpServerToggled {
-            server: "remote_tool".to_string()
-        }
+            server: "remote_tool".to_string(),
+        },
     );
-    assert!(controller.state().active_modal().is_none());
 }
 
 #[test]
 fn mcp_selector_cancels_on_esc() {
-    let mut controller = setup_mcp_controller();
-    let res = send_modal_key(&mut controller, KeyCode::Esc);
-    assert_eq!(res, ModalKeyResult::Handled);
-    assert!(controller.state().active_modal().is_none());
+    assert_key_closes_modal(setup_mcp_controller(), KeyCode::Esc, ModalKeyResult::Handled);
 }
 
 // =========================================================================
@@ -921,7 +833,7 @@ async fn press_session_selector_key(
 ) -> (String, ModalKeyResult, TerminalController<NullBackend>) {
     let (_temp_dir, session_id, mut controller) = open_session_selector_for_test(prefix).await;
     assert_eq!(controller.state().active_modal().unwrap().title, "Resume Session");
-    let res = handle_modal_key(&mut controller, KeyEvent::new(code, modifiers), &mut None).unwrap();
+    let res = send_modal_event(&mut controller, KeyEvent::new(code, modifiers));
     (session_id, res, controller)
 }
 
@@ -938,11 +850,11 @@ async fn session_selector_deletes_only_after_ctrl_d_is_pressed_twice() {
     let (_temp_dir, session_id, mut controller) = open_session_selector_for_test("test_sessions_del").await;
     let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
 
-    let first = handle_modal_key(&mut controller, ctrl_d, &mut None).unwrap();
+    let first = send_modal_event(&mut controller, ctrl_d);
     assert_eq!(first, ModalKeyResult::Handled);
     assert_eq!(controller.state().active_modal().unwrap().options.len(), 1);
 
-    let second = handle_modal_key(&mut controller, ctrl_d, &mut None).unwrap();
+    let second = send_modal_event(&mut controller, ctrl_d);
     assert_eq!(second, ModalKeyResult::SessionDeleted { session_id });
     assert!(controller.state().active_modal().unwrap().options.is_empty());
 }
@@ -951,57 +863,26 @@ async fn session_selector_deletes_only_after_ctrl_d_is_pressed_twice() {
 // Tree Modal Tests
 // =========================================================================
 
-fn make_tree_with_node(id: &str, label: Option<&str>) -> rho_harness_core::session::tree::SessionTree {
-    let mut tree = rho_harness_core::session::tree::SessionTree::new();
-    tree.add_node(rho_harness_core::session::tree::TreeNodeData {
-        id: id.into(),
-        parent_id: None,
-        timestamp: chrono::Utc::now(),
-        kind: rho_harness_core::session::tree::TreeNodeKind::UserTurn,
-        messages: vec![rho_harness_core::model::ChatMessage::user("Hello")],
-        label: label.map(Into::into),
-        metadata: None,
-    });
-    tree
-}
-
-#[test]
-fn tree_selector_modal_selection() {
-    let tree = make_tree_with_node("node-1", Some("checkpoint-1"));
+fn tree_controller(id: &str, label: Option<&str>) -> TerminalController<NullBackend> {
+    let tree = crate::repl::single_turn_tree(id, label, vec![rho_harness_core::model::ChatMessage::user("Hello")]);
     let mut controller = crate::repl::test_controller();
     open_tree_selector(&tree, &mut controller);
-
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    let res = handle_modal_key(&mut controller, enter, &mut None).unwrap();
-    assert_eq!(
-        res,
-        ModalKeyResult::TreeNodeSelected {
-            node_id: "node-1".into()
-        }
-    );
-    assert!(controller.state().active_modal().is_none());
+    controller
 }
 
-#[test]
-fn tree_selector_returns_node_id_when_label_has_spaces_and_brackets() {
-    let tree = make_tree_with_node("node-7", Some("release [v1] final"));
-    let mut controller = crate::repl::test_controller();
-    open_tree_selector(&tree, &mut controller);
-
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    assert_eq!(
-        handle_modal_key(&mut controller, enter, &mut None).unwrap(),
-        ModalKeyResult::TreeNodeSelected {
-            node_id: "node-7".into()
-        }
+#[test_case("node-1", "checkpoint-1"; "plain label")]
+#[test_case("node-7", "release [v1] final"; "label with spaces and brackets")]
+fn tree_selector_enter_returns_the_node_id(id: &str, label: &str) {
+    assert_key_closes_modal(
+        tree_controller(id, Some(label)),
+        KeyCode::Enter,
+        ModalKeyResult::TreeNodeSelected { node_id: id.into() },
     );
 }
 
 #[test]
 fn tree_selector_modal_has_empty_subtitle_and_search() {
-    let tree = make_tree_with_node("node-1", None);
-    let mut controller = crate::repl::test_controller();
-    open_tree_selector(&tree, &mut controller);
+    let controller = tree_controller("node-1", None);
 
     let modal = controller.state().active_modal().unwrap();
     assert_eq!(modal.title, "Conversation Tree");
@@ -1011,35 +892,27 @@ fn tree_selector_modal_has_empty_subtitle_and_search() {
 
 #[test]
 fn tree_selector_ctrl_c_clears_filter_before_cancelling() {
-    let tree = make_tree_with_node("node-1", None);
-    let mut controller = crate::repl::test_controller();
-    open_tree_selector(&tree, &mut controller);
+    let mut controller = tree_controller("node-1", None);
 
-    let typed = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
-    handle_modal_key(&mut controller, typed, &mut None).unwrap();
+    send_modal_char(&mut controller, 'x');
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    handle_modal_key(&mut controller, ctrl_c, &mut None).unwrap();
+    send_modal_event(&mut controller, ctrl_c);
     let modal = controller
         .state()
         .active_modal()
         .expect("filter clear keeps the modal open");
     assert_eq!(modal.filter_query, "");
 
-    handle_modal_key(&mut controller, ctrl_c, &mut None).unwrap();
+    send_modal_event(&mut controller, ctrl_c);
     assert!(controller.state().active_modal().is_none());
 }
 
 #[test]
 fn tree_selector_typed_capital_l_filters_instead_of_labeling() {
-    let tree = make_tree_with_node("node-9", None);
-    let mut controller = crate::repl::test_controller();
-    open_tree_selector(&tree, &mut controller);
+    let mut controller = tree_controller("node-9", None);
 
     let capital_l = KeyEvent::new(KeyCode::Char('L'), KeyModifiers::SHIFT);
-    assert_eq!(
-        handle_modal_key(&mut controller, capital_l, &mut None).unwrap(),
-        ModalKeyResult::Handled
-    );
+    assert_eq!(send_modal_event(&mut controller, capital_l), ModalKeyResult::Handled);
     let modal = controller.state().active_modal().unwrap();
     assert_eq!(modal.filter_query, "L");
     assert!(matches!(modal.mode, ModalMode::Select));
@@ -1047,27 +920,20 @@ fn tree_selector_typed_capital_l_filters_instead_of_labeling() {
 
 #[test]
 fn tree_selector_ctrl_l_labels_checkpoint() {
-    let tree = make_tree_with_node("node-42", None);
-    let mut controller = crate::repl::test_controller();
-    open_tree_selector(&tree, &mut controller);
+    let mut controller = tree_controller("node-42", None);
 
     let ctrl_l = KeyEvent::new(KeyCode::Char('l'), KeyModifiers::CONTROL);
-    assert_eq!(
-        handle_modal_key(&mut controller, ctrl_l, &mut None).unwrap(),
-        ModalKeyResult::Handled
-    );
+    assert_eq!(send_modal_event(&mut controller, ctrl_l), ModalKeyResult::Handled);
     assert!(matches!(
         controller.state().active_modal().unwrap().mode,
         ModalMode::Input { .. }
     ));
 
     for c in ['a', 'b'] {
-        let key = KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
-        let _ = handle_modal_key(&mut controller, key, &mut None).unwrap();
+        send_modal_char(&mut controller, c);
     }
 
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    let res = handle_modal_key(&mut controller, enter, &mut None).unwrap();
+    let res = send_modal_key(&mut controller, KeyCode::Enter);
     assert_eq!(
         res,
         ModalKeyResult::NodeLabelUpdated {
@@ -1082,8 +948,7 @@ fn select_role_option_by_label(session: &ReplSession, label: &str) -> ModalKeyRe
     super::super::modal::open_role_model_selector(session, &mut controller, &ModelRole::SMOL);
     let modal = controller.state_mut().active_modal_mut().unwrap();
     modal.selected = modal.options.iter().position(|o| o.label == label).unwrap();
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    handle_modal_key(&mut controller, enter, &mut None).unwrap()
+    send_modal_key(&mut controller, KeyCode::Enter)
 }
 
 #[test_case("none", &["gpt-x"], "none/gpt-x", ModelRoute::new("none", "gpt-x"); "provider named none")]
@@ -1180,12 +1045,7 @@ fn model_selector_selects_claude_model() {
     let mut controller = crate::repl::test_controller();
     open_model_selector(&session, &mut controller);
 
-    let res = handle_modal_key(
-        &mut controller,
-        KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE),
-        &mut None,
-    )
-    .unwrap();
+    let res = send_modal_key(&mut controller, KeyCode::Enter);
     match res {
         ModalKeyResult::ModelSelected {
             model,
@@ -1209,19 +1069,16 @@ fn model_selector_selects_claude_model() {
 fn role_model_selector_lifecycle(role: ModelRole) {
     let (_dir, session) = setup_claude_session();
     let mut controller = crate::repl::test_controller();
-    let key = |controller: &mut TerminalController<NullBackend>, code| {
-        handle_modal_key(controller, KeyEvent::new(code, KeyModifiers::NONE), &mut None).unwrap()
-    };
     super::super::modal::open_role_model_selector(&session, &mut controller, &role);
     let modal = controller.state().active_modal().unwrap();
     assert_eq!(modal.title, format!("Select {} Model", role.title()));
     assert_eq!(modal.options[0].label, "None");
-    assert_eq!(key(&mut controller, KeyCode::Esc), ModalKeyResult::Handled);
+    assert_eq!(send_modal_key(&mut controller, KeyCode::Esc), ModalKeyResult::Handled);
     assert!(controller.state().active_modal().is_none());
 
     super::super::modal::open_role_model_selector(&session, &mut controller, &role);
     assert_eq!(
-        key(&mut controller, KeyCode::Enter),
+        send_modal_key(&mut controller, KeyCode::Enter),
         ModalKeyResult::RoleModelSelected {
             role: role.clone(),
             model: None,
@@ -1229,8 +1086,8 @@ fn role_model_selector_lifecycle(role: ModelRole) {
     );
 
     super::super::modal::open_role_model_selector(&session, &mut controller, &role);
-    key(&mut controller, KeyCode::Down);
-    match key(&mut controller, KeyCode::Enter) {
+    send_modal_key(&mut controller, KeyCode::Down);
+    match send_modal_key(&mut controller, KeyCode::Enter) {
         ModalKeyResult::RoleModelSelected { role: picked, model } => {
             assert_eq!(picked, role);
             assert!(model.is_some());
@@ -1273,22 +1130,16 @@ fn search_engine_selector_modal_lifecycle() {
     super::super::modal::open_search_engine_selector(&session, &mut controller);
     assert_eq!(controller.state().active_modal().unwrap().title, "Select Search Engine");
 
-    let key = KeyEvent::new(KeyCode::Down, KeyModifiers::NONE);
-    assert_eq!(
-        super::super::modal::handle_modal_key(&mut controller, key, &mut None).unwrap(),
-        super::super::modal::ModalKeyResult::Handled
-    );
+    assert_eq!(send_modal_key(&mut controller, KeyCode::Down), ModalKeyResult::Handled);
     assert_eq!(controller.state().active_modal().unwrap().selected, 1);
 
-    let enter = KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE);
-    let res = super::super::modal::handle_modal_key(&mut controller, enter, &mut None).unwrap();
-    assert_eq!(
-        res,
-        super::super::modal::ModalKeyResult::SearchEngineSelected {
-            engine: "duckduckgo".to_string()
-        }
+    assert_key_closes_modal(
+        controller,
+        KeyCode::Enter,
+        ModalKeyResult::SearchEngineSelected {
+            engine: "duckduckgo".to_string(),
+        },
     );
-    assert!(controller.state().active_modal().is_none());
 }
 
 #[test]

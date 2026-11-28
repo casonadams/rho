@@ -114,17 +114,27 @@ pub fn calculate_context_tokens(
     last_usage_anchor: Option<(usize, usize)>,
     model: &str,
 ) -> ContextTokenStats {
+    context_tokens_with(messages, last_usage_anchor, |tail| {
+        estimate_messages_tokens(tail, model)
+    })
+}
+
+fn context_tokens_with(
+    messages: &[ChatMessage],
+    last_usage_anchor: Option<(usize, usize)>,
+    estimate: impl FnOnce(&[ChatMessage]) -> usize,
+) -> ContextTokenStats {
     if let Some((anchor_idx, anchor_tokens)) = last_usage_anchor
         && anchor_idx < messages.len()
     {
-        let trailing_estimated = estimate_messages_tokens(&messages[anchor_idx + 1..], model);
+        let trailing_estimated = estimate(&messages[anchor_idx + 1..]);
         ContextTokenStats {
             total_tokens: anchor_tokens.saturating_add(trailing_estimated),
             usage_anchor_tokens: anchor_tokens,
             trailing_estimated_tokens: trailing_estimated,
         }
     } else {
-        let estimated = estimate_messages_tokens(messages, model);
+        let estimated = estimate(messages);
         ContextTokenStats {
             total_tokens: estimated,
             usage_anchor_tokens: 0,

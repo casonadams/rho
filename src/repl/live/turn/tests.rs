@@ -62,6 +62,16 @@ impl TurnTestFixture {
             engine: None,
         }
     }
+
+    async fn press(&mut self, code: KeyCode, modifiers: KeyModifiers) -> TurnKeyResult {
+        let mut ctx = self.context();
+        handle_turn_key(key_event(code, modifiers), &mut ctx).await.unwrap()
+    }
+
+    async fn submit(&mut self, text: &str, modifiers: KeyModifiers) {
+        self.controller.state_mut().editor_mut().set_text(text);
+        self.press(KeyCode::Enter, modifiers).await;
+    }
 }
 
 struct LoopFixture {
@@ -77,7 +87,7 @@ struct LoopFixture {
 impl LoopFixture {
     async fn new(initial_text: &str) -> Self {
         let temp = rho_test_support::TestDir::new();
-        let (_, _, engine) = create_harness_engine(&temp).await;
+        let (_, engine) = crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await;
         let (tx, ui_events) = tokio::sync::mpsc::unbounded_channel();
         Self {
             _temp: temp,
@@ -116,85 +126,77 @@ async fn dispatch(ctx: &mut super::TurnContext<'_, NullBackend>, event: crosster
         .unwrap()
 }
 
-#[tokio::test]
-async fn test_turn_input_enter_queues_steering_and_sets_status() {
-    let mut f = TurnTestFixture::new("steer this tool");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::empty()), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
-
-    let polled = crate::engine::runner::SteeringQueueProvider::poll_steering(&f.steering).await;
-    assert_eq!(polled, vec!["steer this tool"]);
-    assert_eq!(
-        f.controller.state().system_message(),
-        Some("[Steering queued for tool boundary]")
-    );
-    let queue = f.controller.state().queue();
-    assert_eq!(
-        (queue.len(), queue[0].text.as_str(), queue[0].kind),
-        (1, "steer this tool", QueueKind::Steering)
-    );
+async fn dispatch_key(ctx: &mut super::TurnContext<'_, NullBackend>, code: KeyCode) -> bool {
+    dispatch(
+        ctx,
+        crossterm::event::Event::Key(key_event(code, KeyModifiers::empty())),
+    )
+    .await
 }
 
+fn active_modal_title<'a>(ctx: &'a super::TurnContext<'_, NullBackend>) -> Option<&'a str> {
+    ctx.loop_ctx.controller.state().active_modal().map(|m| m.title.as_str())
+}
+
+fn attach_ui(f: &mut LoopFixture) -> tokio::sync::mpsc::UnboundedReceiver<crate::ui::interactive::UiEvent> {
+    let (ui, events) = crate::ui::interactive::InteractiveUi::channel();
+    f.base.session.renderer = TerminalRenderer::with_ui(ui);
+    events
+}
+
+#[test_case(
+    "steer this tool",
+    KeyModifiers::empty(),
+    true,
+    "[Steering queued for tool boundary]",
+    QueueKind::Steering;
+    "enter queues steering"
+)]
+#[test_case(
+    "run after turn",
+    KeyModifiers::ALT,
+    false,
+    "[Follow-up queued for turn completion]",
+    QueueKind::FollowUp;
+    "alt enter queues follow up without steering"
+)]
 #[tokio::test]
-async fn test_turn_input_alt_enter_queues_follow_up_without_steering() {
-    let mut f = TurnTestFixture::new("run after turn");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::ALT), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
+async fn test_turn_input_enter_queues_by_kind_and_sets_status(
+    text: &str,
+    modifiers: KeyModifiers,
+    steers: bool,
+    status: &str,
+    kind: QueueKind,
+) {
+    let mut f = TurnTestFixture::new(text);
+    assert!(matches!(
+        f.press(KeyCode::Enter, modifiers).await,
+        TurnKeyResult::Handled
+    ));
 
     let polled = crate::engine::runner::SteeringQueueProvider::poll_steering(&f.steering).await;
-    assert!(polled.is_empty());
-    assert_eq!(
-        f.controller.state().system_message(),
-        Some("[Follow-up queued for turn completion]")
-    );
+    let expected_steering: Vec<String> = if steers { vec![text.to_string()] } else { Vec::new() };
+    assert_eq!(polled, expected_steering);
+    assert_eq!(f.controller.state().system_message(), Some(status));
     let queue = f.controller.state().queue();
-    assert_eq!(
-        (queue.len(), queue[0].text.as_str(), queue[0].kind),
-        (1, "run after turn", QueueKind::FollowUp)
-    );
+    assert_eq!((queue.len(), queue[0].text.as_str(), queue[0].kind), (1, text, kind));
 }
 
 #[tokio::test]
 async fn prompts_submitted_during_a_turn_are_recorded_in_history() {
-    let mut f = TurnTestFixture::new("steer now");
-    let mut ctx = f.context();
-    handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::empty()), &mut ctx)
-        .await
-        .unwrap();
-    f.controller.state_mut().editor_mut().set_text("after the turn");
-    let mut ctx = f.context();
-    handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::ALT), &mut ctx)
-        .await
-        .unwrap();
+    let mut f = TurnTestFixture::new("");
+    f.submit("steer now", KeyModifiers::empty()).await;
+    f.submit("after the turn", KeyModifiers::ALT).await;
 
     assert_eq!(f.history.entries(), ["steer now", "after the turn"]);
 }
 
 #[tokio::test]
 async fn test_turn_input_multiple_queued_messages() {
-    let mut f = TurnTestFixture::new("steer 1");
-    let mut ctx = f.context();
-    let _ = handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::empty()), &mut ctx)
-        .await
-        .unwrap();
-
-    f.controller.state_mut().editor_mut().set_text("steer 2");
-    let mut ctx = f.context();
-    let _ = handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::empty()), &mut ctx)
-        .await
-        .unwrap();
-
-    f.controller.state_mut().editor_mut().set_text("follow up");
-    let mut ctx = f.context();
-    let _ = handle_turn_key(key_event(KeyCode::Enter, KeyModifiers::ALT), &mut ctx)
-        .await
-        .unwrap();
+    let mut f = TurnTestFixture::new("");
+    f.submit("steer 1", KeyModifiers::empty()).await;
+    f.submit("steer 2", KeyModifiers::empty()).await;
+    f.submit("follow up", KeyModifiers::ALT).await;
 
     let queue = f.controller.state().queue();
     assert_eq!(
@@ -211,20 +213,14 @@ async fn test_turn_input_multiple_queued_messages() {
 #[tokio::test]
 async fn test_turn_input_escape_cancels() {
     let mut f = TurnTestFixture::new("");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Esc, KeyModifiers::empty()), &mut ctx)
-        .await
-        .unwrap();
+    let result = f.press(KeyCode::Esc, KeyModifiers::empty()).await;
     assert!(matches!(result, TurnKeyResult::Cancelled));
 }
 
 #[tokio::test]
 async fn test_turn_input_ctrl_c_clears_input_without_cancelling() {
     let mut f = TurnTestFixture::new("partial input to discard");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Char('c'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
+    let result = f.press(KeyCode::Char('c'), KeyModifiers::CONTROL).await;
     assert!(matches!(result, TurnKeyResult::Handled));
     assert_eq!(f.controller.state().editor().text(), "");
 }
@@ -232,10 +228,7 @@ async fn test_turn_input_ctrl_c_clears_input_without_cancelling() {
 #[tokio::test]
 async fn test_turn_input_ctrl_l_opens_model_selector() {
     let mut f = TurnTestFixture::new("");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Char('l'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
+    let result = f.press(KeyCode::Char('l'), KeyModifiers::CONTROL).await;
     assert!(matches!(result, TurnKeyResult::Handled));
     assert_eq!(f.controller.state().active_modal().unwrap().title, "Select Model");
 }
@@ -316,45 +309,29 @@ async fn a_failed_mid_turn_switch_changes_neither_config_nor_footer() {
 #[tokio::test]
 async fn test_turn_input_cycle_model_shortcut() {
     let mut f = TurnTestFixture::new("");
-    let mut ctx = f.context();
-    let result = handle_turn_key(key_event(KeyCode::Char('p'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
+    let result = f.press(KeyCode::Char('p'), KeyModifiers::CONTROL).await;
     assert!(matches!(result, TurnKeyResult::Handled));
 }
 
+#[test_case('o', |c| c.tools_expanded(); "ctrl o toggles tool output")]
+#[test_case('t', |c| c.hide_thinking(); "ctrl t toggles thinking blocks")]
 #[tokio::test]
-async fn test_turn_input_display_toggles() {
+async fn test_turn_input_display_toggles(key: char, is_on: fn(&TerminalController<NullBackend>) -> bool) {
     let mut f = TurnTestFixture::new("");
-    let mut ctx = f.context();
 
-    assert!(!ctx.controller.tools_expanded());
-    let result = handle_turn_key(key_event(KeyCode::Char('o'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
-    assert!(ctx.controller.tools_expanded());
+    for expected in [true, false] {
+        assert_eq!(is_on(&f.controller), !expected);
+        let result = f.press(KeyCode::Char(key), KeyModifiers::CONTROL).await;
+        assert!(matches!(result, TurnKeyResult::Handled));
+        assert_eq!(is_on(&f.controller), expected);
+    }
+}
 
-    let result = handle_turn_key(key_event(KeyCode::Char('o'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
-    assert!(!ctx.controller.tools_expanded());
-
-    assert!(!ctx.controller.hide_thinking());
-    let result = handle_turn_key(key_event(KeyCode::Char('t'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
-    assert!(ctx.controller.hide_thinking());
-
-    let result = handle_turn_key(key_event(KeyCode::Char('t'), KeyModifiers::CONTROL), &mut ctx)
-        .await
-        .unwrap();
-    assert!(matches!(result, TurnKeyResult::Handled));
-    assert!(!ctx.controller.hide_thinking());
-
-    super::input::handle_display_toggle(ctx.controller, &crate::ui::interactive::InputAction::Clear);
+#[test]
+fn display_toggle_ignores_non_toggle_actions() {
+    let mut f = TurnTestFixture::new("");
+    super::input::handle_display_toggle(&mut f.controller, &crate::ui::interactive::InputAction::Clear);
+    assert!(!f.controller.tools_expanded() && !f.controller.hide_thinking());
 }
 
 struct ActiveTurnHarness {
@@ -369,32 +346,10 @@ struct ActiveTurnHarness {
     _temp: rho_test_support::TestDir,
 }
 
-async fn create_harness_engine(
-    temp: &std::path::Path,
-) -> (
-    rho_harness_core::config::Config,
-    crate::auth::AuthStore,
-    crate::engine::AgentEngine,
-) {
-    let config = rho_harness_core::config::Config {
-        provider: "local".to_string(),
-        model: "llama3.2".to_string(),
-        sessions_dir: temp.join("sessions"),
-        ..Default::default()
-    };
-    let auth = crate::auth::AuthStore::default();
-    let engine = crate::engine::builder::AgentEngineBuilder::new(config.clone(), auth.clone())
-        .build()
-        .await
-        .unwrap();
-    (config, auth, engine)
-}
-
 impl ActiveTurnHarness {
     async fn new() -> Self {
         let temp = rho_test_support::TestDir::new();
-        let (config, auth, engine) = create_harness_engine(&temp).await;
-        let mut session = crate::repl::ReplSession::new(config, auth, None);
+        let (mut session, engine) = crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await;
         let (ui, ui_events) = crate::ui::interactive::InteractiveUi::channel();
         session.renderer = TerminalRenderer::with_ui(ui);
         let controller = crate::repl::test_controller();
@@ -635,11 +590,7 @@ async fn test_turn_quota_periodic_and_updated_events_sync_footer() {
 async fn test_turn_loop_tick_moves_consumed_steering_from_queue_to_transcript() {
     let mut f = LoopFixture::new("steer this tool").await;
     let mut ctx = f.context();
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
     assert_eq!(ctx.loop_ctx.controller.state().queue().len(), 1);
     let steered = |items: &[crate::ui::interactive::TranscriptItem]| {
         items
@@ -687,73 +638,37 @@ async fn test_turn_loop_tick_refreshes_spinner_only_after_frame_interval(elapsed
 async fn test_mid_turn_settings_opens_immediately_and_applies_toggles() {
     let temp = rho_test_support::TestDir::new();
     let mut f = LoopFixture::new("/settings").await;
-    let (ui, _events) = crate::ui::interactive::InteractiveUi::channel();
-    f.base.session.renderer = TerminalRenderer::with_ui(ui);
+    let _events = attach_ui(&mut f);
     f.base.session.config.config_dir = temp.to_path_buf();
 
     let mut ctx = f.context();
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
 
     assert!(
         ctx.loop_ctx.controller.state().queue().is_empty(),
         "/settings should run immediately instead of queueing"
     );
-    assert_eq!(
-        ctx.loop_ctx.controller.state().active_modal().map(|m| m.title.as_str()),
-        Some("Settings")
-    );
+    assert_eq!(active_modal_title(&ctx), Some("Settings"));
 
-    // Toggle Block Style (index 0) mid-turn and verify it updates session config.
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
     assert!(ctx.loop_ctx.session.config.ui.block_style.is_some());
 
-    // Jump to Thinking Effort (key '3') and step right mid-turn.
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Char('3'), KeyModifiers::empty())),
-    )
-    .await;
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Right, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Char('3')).await;
+    dispatch_key(&mut ctx, KeyCode::Right).await;
     assert!(ctx.loop_ctx.session.config.thinking_level.is_some());
 
-    // Jump to Tools & Permissions (key '9') and open submenu mid-turn.
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Char('9'), KeyModifiers::empty())),
-    )
-    .await;
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Char('9')).await;
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
     assert_eq!(ctx.loop_ctx.controller.state().modal_depth(), 2);
 }
 
 #[tokio::test]
 async fn test_mid_turn_mutating_command_queues_for_turn_completion() {
     let mut f = LoopFixture::new("/compact").await;
-    let (ui, _events) = crate::ui::interactive::InteractiveUi::channel();
-    f.base.session.renderer = TerminalRenderer::with_ui(ui);
+    let _events = attach_ui(&mut f);
 
     let mut ctx = f.context();
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
 
     assert_eq!(ctx.loop_ctx.controller.state().queue().len(), 1);
     assert_eq!(ctx.loop_ctx.controller.state().queue()[0].text, "/compact");
@@ -763,30 +678,14 @@ async fn test_mid_turn_mutating_command_queues_for_turn_completion() {
 #[tokio::test]
 async fn test_mid_turn_help_modal_opens_safe_commands_and_defers_idle_only() {
     let mut f = LoopFixture::new("/help").await;
-    let (ui, _events) = crate::ui::interactive::InteractiveUi::channel();
-    f.base.session.renderer = TerminalRenderer::with_ui(ui);
+    let _events = attach_ui(&mut f);
 
     let mut ctx = f.context();
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
-    assert_eq!(
-        ctx.loop_ctx.controller.state().active_modal().map(|m| m.title.as_str()),
-        Some("Help")
-    );
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
+    assert_eq!(active_modal_title(&ctx), Some("Help"));
 
-    // Index 0 in Help modal is /settings -> selecting it opens Settings mid-turn.
-    dispatch(
-        &mut ctx,
-        crossterm::event::Event::Key(key_event(KeyCode::Enter, KeyModifiers::empty())),
-    )
-    .await;
-    assert_eq!(
-        ctx.loop_ctx.controller.state().active_modal().map(|m| m.title.as_str()),
-        Some("Settings")
-    );
+    dispatch_key(&mut ctx, KeyCode::Enter).await;
+    assert_eq!(active_modal_title(&ctx), Some("Settings"));
 }
 
 #[tokio::test]
@@ -795,11 +694,7 @@ async fn test_mid_turn_typing_slash_opens_autocomplete_and_esc_dismisses_without
     let mut ctx = f.context();
 
     for ch in ['/', 's', 'e', 't', 't'] {
-        dispatch(
-            &mut ctx,
-            crossterm::event::Event::Key(key_event(KeyCode::Char(ch), KeyModifiers::empty())),
-        )
-        .await;
+        dispatch_key(&mut ctx, KeyCode::Char(ch)).await;
     }
 
     assert!(

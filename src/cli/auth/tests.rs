@@ -23,8 +23,7 @@ fn login_choices_offer_every_builtin_login_then_custom_providers() {
             default_model: None,
         },
     );
-    let temp_auth = rho_test_support::TestFile::new();
-    let mut auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, mut auth_store) = temp_auth_store();
     auth_store.set_key("ollama-cloud", "test-key-not-real").unwrap();
 
     let choices = login_choices(&config, &auth_store);
@@ -88,33 +87,30 @@ fn auth_method_equality() {
     assert_ne!(AuthMethod::OAuth, AuthMethod::ApiKey);
 }
 
-#[test]
-fn read_key_from_reader_reads_clean_lines_and_crlf() {
-    let unix_input = b"sk-my-api-key-123\n";
-    let key = super::read_key_from_reader(&unix_input[..]).unwrap();
-    assert_eq!(key, "sk-my-api-key-123");
-
-    let win_input = b"sk-my-api-key-456\r\n";
-    let key = super::read_key_from_reader(&win_input[..]).unwrap();
-    assert_eq!(key, "sk-my-api-key-456");
+fn temp_auth_store() -> (rho_test_support::TestFile, crate::auth::AuthStore) {
+    let temp_auth = rho_test_support::TestFile::new();
+    let auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    (temp_auth, auth_store)
 }
 
-#[test]
-fn read_key_from_reader_empty_or_whitespace_fails() {
-    let empty_input = b"";
-    let err = super::read_key_from_reader(&empty_input[..]).unwrap_err();
-    assert!(err.to_string().contains("No API key provided on stdin"));
+#[test_case("sk-my-api-key-123\n", "sk-my-api-key-123"; "unix line ending")]
+#[test_case("sk-my-api-key-456\r\n", "sk-my-api-key-456"; "crlf line ending")]
+fn read_key_from_reader_reads_clean_lines_and_crlf(input: &str, expected: &str) {
+    let key = super::read_key_from_reader(input.as_bytes()).unwrap();
+    assert_eq!(key, expected);
+}
 
-    let whitespace_input = b"   \r\n";
-    let err = super::read_key_from_reader(&whitespace_input[..]).unwrap_err();
+#[test_case(""; "empty")]
+#[test_case("   \r\n"; "whitespace")]
+fn read_key_from_reader_empty_or_whitespace_fails(input: &str) {
+    let err = super::read_key_from_reader(input.as_bytes()).unwrap_err();
     assert!(err.to_string().contains("No API key provided on stdin"));
 }
 
 #[tokio::test]
 async fn login_provider_key_stdin_without_provider_fails() {
     let config = Config::default();
-    let temp_auth = rho_test_support::TestFile::new();
-    let mut auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, mut auth_store) = temp_auth_store();
     let err = super::login_provider(None, true, &config, &mut auth_store)
         .await
         .unwrap_err();
@@ -140,8 +136,7 @@ fn default_oauth_provider_checks(id: ProviderId, expected: bool) {
 
 #[test]
 fn test_store_api_key_valid_and_empty() {
-    let temp_auth = rho_test_support::TestFile::new();
-    let mut auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, mut auth_store) = temp_auth_store();
 
     let err = super::store_api_key("gemini", "  ", &mut auth_store).unwrap_err();
     assert!(err.to_string().contains("API key cannot be empty"));
@@ -181,17 +176,21 @@ fn test_prompt_logout_selection() {
     let mut writer = Vec::new();
     let chosen = super::prompt_logout_selection(&mut reader, &mut writer, &configured).unwrap();
     assert_eq!(chosen, "gemini");
+    assert_numbered_menu(writer, "Select provider credentials to remove:", &configured);
+}
+
+fn assert_numbered_menu(writer: Vec<u8>, header: &str, items: &[String]) {
     let output = String::from_utf8(writer).unwrap();
-    assert!(output.contains("Select provider credentials to remove:"));
-    assert!(output.contains("1. anthropic"));
-    assert!(output.contains("2. gemini"));
+    assert!(output.contains(header));
+    for (index, item) in items.iter().enumerate() {
+        assert!(output.contains(&format!("{}. {item}", index + 1)), "{output}");
+    }
 }
 
 #[test]
 fn test_logout_provider_named_and_empty_list() {
     let config = Config::default();
-    let temp_auth = rho_test_support::TestFile::new();
-    let mut auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, mut auth_store) = temp_auth_store();
 
     assert!(super::logout_provider(None, &config, &mut auth_store).is_ok());
 
@@ -210,8 +209,7 @@ fn test_logout_provider_named_and_empty_list() {
 #[tokio::test]
 async fn test_try_oauth_login_skips_when_api_key_or_unsupported() {
     let config = Config::default();
-    let temp_auth = rho_test_support::TestFile::new();
-    let mut auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, mut auth_store) = temp_auth_store();
 
     let res = super::try_oauth_login(ProviderId::OpenAi, &config, &mut auth_store)
         .await
@@ -219,15 +217,13 @@ async fn test_try_oauth_login_skips_when_api_key_or_unsupported() {
     assert!(!res);
 }
 
-#[test]
-fn test_parse_selection_choice() {
-    use super::provider::parse_selection_choice;
-
-    assert_eq!(parse_selection_choice("1", 3).unwrap(), 0);
-    assert_eq!(parse_selection_choice("3", 3).unwrap(), 2);
-    assert!(parse_selection_choice("0", 3).is_err());
-    assert!(parse_selection_choice("4", 3).is_err());
-    assert!(parse_selection_choice("abc", 3).is_err());
+#[test_case("1", Some(0); "first")]
+#[test_case("3", Some(2); "last")]
+#[test_case("0", None; "zero")]
+#[test_case("4", None; "out of range")]
+#[test_case("abc", None; "not a number")]
+fn test_parse_selection_choice(input: &str, expected: Option<usize>) {
+    assert_eq!(super::provider::parse_selection_choice(input, 3).ok(), expected);
 }
 
 #[test]
@@ -240,10 +236,7 @@ fn test_prompt_select_from() {
     let mut writer = Vec::new();
     let idx = prompt_select_from(&mut reader, &mut writer, "Pick:", &items).unwrap();
     assert_eq!(idx, 1);
-    let output = String::from_utf8(writer).unwrap();
-    assert!(output.contains("Pick:"));
-    assert!(output.contains("1. Option A"));
-    assert!(output.contains("2. Option B"));
+    assert_numbered_menu(writer, "Pick:", &items);
 }
 
 #[test_case(Some(0), Some(AuthMethod::ApiKey); "api key")]
@@ -275,8 +268,7 @@ fn test_prompt_auth_fns_unavailable_without_terminal() {
     use super::provider::{prompt_auth_method, prompt_select_login_provider};
     use crate::error::AppError;
 
-    let temp_auth = rho_test_support::TestFile::new();
-    let auth_store = crate::auth::AuthStore::load(temp_auth.path()).unwrap();
+    let (_temp_auth, auth_store) = temp_auth_store();
     let provider = prompt_select_login_provider(&Config::default(), &auth_store);
     assert!(matches!(provider, Err(AppError::Cancelled(msg)) if msg == "Interactive selection unavailable"));
     let method = prompt_auth_method("Anthropic");

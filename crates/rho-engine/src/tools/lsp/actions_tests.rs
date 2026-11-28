@@ -1,16 +1,8 @@
 use super::*;
-use crate::lsp::test_server::{FakeLauncher, FakeOptions, fake_manager};
+use crate::lsp::test_server::{FakeLauncher, FakeOptions, fake_manager, rust_project as project};
 use crate::test_support::TestDir;
 use crate::tools::undo::UndoTool;
 use rho_harness_core::args::UndoArgs;
-
-fn project(source: &str) -> TestDir {
-    let dir = TestDir::new();
-    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-    std::fs::create_dir(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/lib.rs"), source).unwrap();
-    dir
-}
 
 fn request(action: LspAction, line: Option<usize>, query: Option<&str>, apply: bool) -> LspArgs {
     LspArgs {
@@ -30,15 +22,6 @@ fn apply(line: usize, query: &str) -> LspArgs {
 
 fn lib(dir: &TestDir) -> String {
     std::fs::read_to_string(dir.join("src/lib.rs")).unwrap()
-}
-
-fn sent(launcher: &FakeLauncher, method: &str) -> Vec<Value> {
-    let params = launcher.params.lock().unwrap();
-    params
-        .iter()
-        .filter(|(name, _)| name == method)
-        .map(|(_, params)| params.clone())
-        .collect()
 }
 
 async fn tool_with_history(dir: &TestDir, options: FakeOptions) -> (LspTool, EditHistory, Arc<FakeLauncher>) {
@@ -66,7 +49,7 @@ async fn code_actions_list_what_the_server_offers_with_the_lines_diagnostics_as_
         listed.content,
         "2 code actions:\n1. [quickfix] Fix WARN lazily\n2. [refactor] Run fake command (runs a server command; rho cannot apply it)\n[apply one with apply=true and query set to its number or part of its title]"
     );
-    let asked = sent(&launcher, "textDocument/codeAction");
+    let asked = launcher.params_for("textDocument/codeAction");
     let context = asked[0]["context"]["diagnostics"].as_array().unwrap();
     assert_eq!(context.len(), 1, "only the diagnostics on line 2: {context:?}");
     assert_eq!(context[0]["range"]["start"]["line"], 1);
@@ -98,7 +81,7 @@ async fn applying_by_number_or_title_edits_the_file_records_history_and_undo_rev
     assert!(!by_title.is_error, "{}", by_title.content);
     assert_eq!(lib(&dir), "let a = ;\nlet b = ok;\n");
     tool.run(request(LspAction::Symbols, None, None, false)).await.unwrap();
-    assert!(sent(&launcher, "workspace/didChangeWatchedFiles").len() >= 2);
+    assert!(launcher.params_for("workspace/didChangeWatchedFiles").len() >= 2);
     assert!(
         launcher
             .received
@@ -187,7 +170,7 @@ async fn format_applies_the_servers_edits_with_the_editorconfig_indent_and_repor
     );
     assert!(formatted.content.contains("fn a() {}"), "{}", formatted.content);
     assert_eq!(lib(&dir), "fn a() {}\nfn b() {}\nfn c() {}\n");
-    let options = &sent(&launcher, "textDocument/formatting")[0]["options"];
+    let options = &launcher.params_for("textDocument/formatting")[0]["options"];
     assert_eq!(options, &json!({ "tabSize": 2, "insertSpaces": false }));
 
     let again = tool.run(request(LspAction::Format, None, None, false)).await.unwrap();
@@ -210,7 +193,7 @@ async fn format_defaults_to_four_spaces_without_an_editorconfig() {
 
     tool.run(request(LspAction::Format, None, None, false)).await.unwrap();
 
-    let options = &sent(&launcher, "textDocument/formatting")[0]["options"];
+    let options = &launcher.params_for("textDocument/formatting")[0]["options"];
     assert_eq!(options, &json!({ "tabSize": 4, "insertSpaces": true }));
 }
 
@@ -290,7 +273,8 @@ async fn code_actions_and_format_announce_the_files_they_change() {
 }
 
 fn change_types(launcher: &FakeLauncher) -> Vec<u64> {
-    sent(launcher, "workspace/didChangeWatchedFiles")
+    launcher
+        .params_for("workspace/didChangeWatchedFiles")
         .iter()
         .flat_map(|params| params["changes"].as_array().unwrap().clone())
         .map(|change| change["type"].as_u64().unwrap())

@@ -392,15 +392,31 @@ mod tests {
             .unwrap_or_else(|_| panic!("failed to spawn test command"))
     }
 
+    struct BackgroundRun {
+        inbox: crate::mailbox::Mailbox,
+        job_id: JobId,
+        handle: tokio::task::JoinHandle<()>,
+    }
+
+    async fn run_in_background(
+        dir: &Path,
+        command: &str,
+        acc: OutputAccumulator,
+        max_runtime: Duration,
+    ) -> BackgroundRun {
+        let (cmd, rx) = spawn_test_command(dir, command).await;
+        let inbox = crate::mailbox::Mailboxes::default().open(&"owner".into(), None);
+        let job = inbox.start_job("bash-job".into(), command.into());
+        let job_id = job.id().clone();
+        let handle = dispatch_background_task(cmd, rx, acc, job, max_runtime);
+        BackgroundRun { inbox, job_id, handle }
+    }
+
     #[tokio::test(start_paused = true)]
     async fn background_job_is_killed_after_max_runtime() {
         let dir = TestDir::new();
-        let (cmd, rx) = spawn_test_command(&dir, "sleep 1000").await;
-        let boxes = crate::mailbox::Mailboxes::default();
-        let inbox = boxes.open(&"max-runtime-owner".into(), None);
-        let job = inbox.start_job("bash-max".into(), "sleep 1000".into());
-        let job_id = job.id().clone();
-        let handle = dispatch_background_task(cmd, rx, OutputAccumulator::new(), job, Duration::from_secs(5));
+        let BackgroundRun { inbox, job_id, handle } =
+            run_in_background(&dir, "sleep 1000", OutputAccumulator::new(), Duration::from_secs(5)).await;
         handle.await.unwrap();
         let job = inbox.jobs().get(&job_id).unwrap();
         assert!(matches!(&job.status, JobStatus::Failed { error } if error.contains("max runtime")));
@@ -412,12 +428,8 @@ mod tests {
         let dir = TestDir::new();
         let pid_file = dir.join("pid.txt");
         let command = format!("echo $$ > '{}' && sleep 30 & wait", pid_file.display());
-        let (cmd, rx) = spawn_test_command(&dir, &command).await;
-        let boxes = crate::mailbox::Mailboxes::default();
-        let inbox = boxes.open(&"ended-session-owner".into(), None);
-        let job = inbox.start_job("bash-ended".into(), command.clone());
-        let job_id = job.id().clone();
-        let handle = dispatch_background_task(cmd, rx, OutputAccumulator::new(), job, Duration::from_secs(60));
+        let BackgroundRun { inbox, job_id, handle } =
+            run_in_background(&dir, &command, OutputAccumulator::new(), Duration::from_secs(60)).await;
         let mut pid = None;
         for _ in 0..200 {
             if let Some(parsed) = std::fs::read_to_string(&pid_file)
@@ -451,14 +463,9 @@ mod tests {
     async fn a_finished_background_job_shows_the_model_text_without_terminal_colors() {
         let command = "printf '\\033[31mred\\033[0m done\\n'";
         let dir = TestDir::new();
-        let (cmd, rx) = spawn_test_command(&dir, command).await;
-        let boxes = crate::mailbox::Mailboxes::default();
-        let inbox = boxes.open(&"color-owner".into(), None);
-        let job = inbox.start_job("bash-color".into(), command.into());
-        let job_id = job.id().clone();
-        dispatch_background_task(cmd, rx, OutputAccumulator::new(), job, Duration::from_secs(10))
-            .await
-            .unwrap();
+        let BackgroundRun { inbox, job_id, handle } =
+            run_in_background(&dir, command, OutputAccumulator::new(), Duration::from_secs(10)).await;
+        handle.await.unwrap();
 
         let status = inbox.jobs().get(&job_id).unwrap().status;
         assert_eq!(
@@ -482,15 +489,10 @@ mod tests {
         let logs = rho_test_support::TestDir::new();
         let command = "seq 1 5000";
         let dir = TestDir::new();
-        let (cmd, rx) = spawn_test_command(&dir, command).await;
-        let boxes = crate::mailbox::Mailboxes::default();
-        let inbox = boxes.open(&"long-output-owner".into(), None);
-        let job = inbox.start_job("bash-long".into(), command.into());
-        let job_id = job.id().clone();
         let acc = OutputAccumulator::new().with_log_dir(logs.join("rho-bash"));
-        dispatch_background_task(cmd, rx, acc, job, Duration::from_secs(10))
-            .await
-            .unwrap();
+        let BackgroundRun { inbox, job_id, handle } =
+            run_in_background(&dir, command, acc, Duration::from_secs(10)).await;
+        handle.await.unwrap();
 
         let JobStatus::Completed { exit_code, output } = inbox.jobs().get(&job_id).unwrap().status else {
             panic!("the job completes");

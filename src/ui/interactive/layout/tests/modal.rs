@@ -26,6 +26,21 @@ fn sample_permission_modal(n: usize) -> ModalState {
     )
 }
 
+fn four_option_permission_modal(body: &str, option_layout: crate::ui::interactive::OptionLayout) -> ModalState {
+    let mut modal = ModalState::new(
+        "Permission Required",
+        body,
+        vec![
+            ModalOption::from("Allow"),
+            ModalOption::from("Edit"),
+            ModalOption::from("Always"),
+            ModalOption::from("Deny"),
+        ],
+    );
+    modal.option_layout = option_layout;
+    modal
+}
+
 fn modal_test_layout(
     modal: &ModalState,
     terminal_width: usize,
@@ -327,26 +342,17 @@ fn modal_hint_adopts_custom_theme_dimmed_color() {
 // ---------------------------------------------------------------------------
 
 mod horizontal {
+    use super::four_option_permission_modal;
     use crate::ui::interactive::layout::modal::modal_hint;
     use crate::ui::interactive::layout::modal::types::ModalOptionsLayout;
     use crate::ui::interactive::layout::modal::vertical::render_modal_options;
     use crate::ui::interactive::{ModalMode, ModalOption, ModalState, OptionLayout};
     use crate::ui::theme::Theme;
+    use rho_test_support::assert_mentions;
     use test_case::test_case;
 
     fn sample_permission_modal() -> ModalState {
-        let mut modal = ModalState::new(
-            "Permission Required",
-            "Run echo hello",
-            vec![
-                ModalOption::from("Allow"),
-                ModalOption::from("Edit"),
-                ModalOption::from("Always"),
-                ModalOption::from("Deny"),
-            ],
-        );
-        modal.option_layout = OptionLayout::Horizontal;
-        modal
+        four_option_permission_modal("Run echo hello", OptionLayout::Horizontal)
     }
 
     fn single_row(modal: &ModalState, inner_width: usize) -> String {
@@ -363,39 +369,14 @@ mod horizontal {
         lines[0].clone()
     }
 
-    #[test]
-    fn test_horizontal_options_all_fit_rendering() {
-        let line = single_row(&sample_permission_modal(), 80);
-        assert!(line.contains("Allow") && line.contains("Edit") && line.contains("Always") && line.contains("Deny"));
-        assert!(line.contains('▸'));
-        assert!(!line.contains('‹') && !line.contains('›'));
-    }
-
-    #[test]
-    fn test_horizontal_options_selection_marker_moves() {
+    #[test_case(0, 80, &["Allow", "Edit", "Always", "Deny", "▸"], &["‹", "›"]; "all fit")]
+    #[test_case(1, 80, &["▸", "Edit"], &["▸ Allow"]; "selection marker moves")]
+    #[test_case(0, 16, &["Allow", "›"], &["‹"]; "overflow right indicator")]
+    #[test_case(3, 16, &["Deny", "‹"], &["›"]; "overflow left indicator")]
+    fn test_horizontal_options_row(selected: usize, inner_width: usize, contains: &[&str], absent: &[&str]) {
         let mut modal = sample_permission_modal();
-        modal.selected = 1;
-        let line = single_row(&modal, 80);
-        assert!(line.contains("▸") && line.contains("Edit"));
-        assert!(!line.contains("▸ Allow"));
-    }
-
-    #[test]
-    fn test_horizontal_options_overflow_right_indicator() {
-        let line = single_row(&sample_permission_modal(), 16);
-        assert!(line.contains("Allow"));
-        assert!(line.contains('›'));
-        assert!(!line.contains('‹'));
-    }
-
-    #[test]
-    fn test_horizontal_options_overflow_left_indicator() {
-        let mut modal = sample_permission_modal();
-        modal.selected = 3;
-        let line = single_row(&modal, 16);
-        assert!(line.contains("Deny"));
-        assert!(line.contains('‹'));
-        assert!(!line.contains('›'));
+        modal.selected = selected;
+        assert_mentions(&single_row(&modal, inner_width), contains, absent);
     }
 
     #[test]
@@ -528,19 +509,7 @@ fn modal_without_draft_omits_docked_draft_line() {
 // ---------------------------------------------------------------------------
 
 fn sample_scrollable_modal(body_lines: usize, option_layout: crate::ui::interactive::OptionLayout) -> ModalState {
-    let body = numbered_body("command_arg_line_", body_lines);
-    let mut modal = ModalState::new(
-        "Permission Required",
-        &body,
-        vec![
-            ModalOption::from("Allow"),
-            ModalOption::from("Edit"),
-            ModalOption::from("Always"),
-            ModalOption::from("Deny"),
-        ],
-    );
-    modal.option_layout = option_layout;
-    modal
+    four_option_permission_modal(&numbered_body("command_arg_line_", body_lines), option_layout)
 }
 
 #[test_case(0, "↑/↓ scroll (line 1/30)", "command_arg_line_1", None; "top")]

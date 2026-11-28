@@ -43,6 +43,94 @@ pub(crate) async fn test_session_and_engine(dir: &std::path::Path) -> (ReplSessi
     (session, engine)
 }
 
+#[cfg(test)]
+pub(crate) async fn built_session_and_engine(
+    dir: &std::path::Path,
+    provider: &str,
+    model: &str,
+) -> (ReplSession, crate::engine::AgentEngine) {
+    let config = rho_harness_core::config::Config {
+        provider: provider.to_string(),
+        model: model.to_string(),
+        sessions_dir: dir.join("sessions"),
+        ..Default::default()
+    };
+    let auth_store = crate::auth::AuthStore::default();
+    let engine = crate::engine::builder::AgentEngineBuilder::new(config.clone(), auth_store.clone())
+        .build()
+        .await
+        .unwrap();
+    (ReplSession::new(config, auth_store, None), engine)
+}
+
+#[cfg(test)]
+pub(crate) fn single_turn_tree(
+    id: &str,
+    label: Option<&str>,
+    messages: Vec<rho_harness_core::model::ChatMessage>,
+) -> rho_harness_core::session::tree::SessionTree {
+    let mut tree = rho_harness_core::session::tree::SessionTree::new();
+    tree.add_node(rho_harness_core::session::tree::TreeNodeData {
+        id: id.into(),
+        parent_id: None,
+        timestamp: chrono::Utc::now(),
+        kind: rho_harness_core::session::tree::TreeNodeKind::UserTurn,
+        messages,
+        label: label.map(Into::into),
+        metadata: None,
+    });
+    tree
+}
+
+#[cfg(test)]
+pub(crate) fn test_option(
+    label: &str,
+    input: Option<crate::ui::interactive::InteractionInput>,
+) -> crate::ui::interactive::InteractionOption {
+    crate::ui::interactive::InteractionOption {
+        label: label.into(),
+        description: None,
+        input,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn test_prompt(
+    title: &str,
+    body: &str,
+    options: Vec<crate::ui::interactive::InteractionOption>,
+    option_layout: crate::ui::interactive::OptionLayout,
+) -> crate::ui::interactive::InteractionPrompt {
+    crate::ui::interactive::InteractionPrompt {
+        title: title.into(),
+        body: body.into(),
+        options,
+        initial_selection: 0,
+        allow_custom: false,
+        initial_text: None,
+        option_layout,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn install_test_interaction(
+    controller: &mut crate::ui::interactive::TerminalController<crate::ui::interactive::NullBackend>,
+    prompt: crate::ui::interactive::InteractionPrompt,
+    pending: &mut Option<live::modal::PendingModal>,
+) -> tokio::sync::oneshot::Receiver<crate::ui::interactive::InteractionResponse> {
+    let (responder, response) = tokio::sync::oneshot::channel();
+    live::modal::install_interaction(
+        controller,
+        crate::ui::interactive::UiEvent::Interaction {
+            prompt,
+            responder: crate::ui::interactive::InteractionResponder { responder },
+        },
+        pending,
+    )
+    .unwrap();
+    response
+}
+
 /// A renderer whose output arrives on the returned channel.
 #[cfg(test)]
 pub(crate) fn collecting_renderer() -> (

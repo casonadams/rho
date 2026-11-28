@@ -1,6 +1,6 @@
 use crossterm::event::{KeyCode, KeyEvent};
 
-use super::super::{ModalKeyResult, apply_input_edit};
+use super::super::{ModalKeyResult, apply_input_edit, is_newline_key};
 use super::types::{PendingModal, build_enter_response};
 use crate::error::Result;
 use crate::ui::interactive::{
@@ -75,17 +75,6 @@ fn handle_plain_key<B: TerminalBackend>(controller: &mut TerminalController<B>, 
         InputAction::Edit(action) => apply_modal_edit(controller, action),
         _ => {}
     }
-}
-
-fn is_newline_key(key: &KeyEvent) -> bool {
-    (key.code == KeyCode::Enter
-        && key.modifiers.intersects(
-            crossterm::event::KeyModifiers::SHIFT
-                | crossterm::event::KeyModifiers::ALT
-                | crossterm::event::KeyModifiers::CONTROL,
-        ))
-        || (key.code == KeyCode::Char('j') && key.modifiers.contains(crossterm::event::KeyModifiers::CONTROL))
-        || key.code == KeyCode::Char('\n')
 }
 
 pub(crate) fn handle_input_mode_key<B: TerminalBackend>(

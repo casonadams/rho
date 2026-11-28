@@ -35,26 +35,13 @@ fn parse_model_choice(choice: &str) -> (&str, &str) {
     (model_str, provider_str)
 }
 
-fn parse_model_selection<'a>(input: &str, models: &'a [String]) -> Option<(&'a str, &'a str)> {
-    let choice_idx = input.trim().parse::<usize>().ok()?.checked_sub(1)?;
-    let choice = models.get(choice_idx)?;
-    Some(parse_model_choice(choice))
-}
-
 pub(crate) fn prompt_model_choice_from<R: std::io::BufRead, W: std::io::Write>(
     reader: &mut R,
     writer: &mut W,
     models: &[String],
 ) -> Option<(String, String)> {
-    if models.is_empty() {
-        return None;
-    }
-    writeln!(writer, "\nSelect a model:").ok()?;
-    for (i, m) in models.iter().enumerate() {
-        writeln!(writer, "  {}. {m}", i + 1).ok()?;
-    }
-    let input = crate::repl::prompt::read_answer(reader, writer, &format!("Enter choice [1-{}]: ", models.len()))?;
-    let (model, provider) = parse_model_selection(&input, models)?;
+    let choice = crate::repl::prompt::prompt_numbered_choice(reader, writer, "Select a model:", models)?;
+    let (model, provider) = parse_model_choice(choice);
     Some((model.to_string(), provider.to_string()))
 }
 

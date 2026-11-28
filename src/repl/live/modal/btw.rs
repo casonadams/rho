@@ -3,7 +3,7 @@ use rho_engine::engine::{AgentEngine, EphemeralTurnRequest};
 use rho_harness_core::model::ChatMessage;
 use tokio::sync::mpsc;
 
-use super::{ModalKeyResult, apply_input_edit, apply_modal_edit_key};
+use super::{ModalKeyResult, apply_input_edit, apply_modal_edit_key, is_newline_key, with_active_modal_scroll};
 use crate::engine::runner::CancellationSignal;
 use crate::error::Result;
 use crate::ui::interactive::{
@@ -318,26 +318,14 @@ pub(crate) async fn handle_btw_modal_action<B: TerminalBackend>(
 }
 
 fn scroll_btw_body<B: TerminalBackend>(controller: &mut TerminalController<B>, delta: isize) {
-    let (w, h) = (controller.terminal_width(), controller.terminal_height());
-    let draft = controller.state().editor().text().to_string();
-    if let Some(modal) = controller.state_mut().active_modal_mut() {
-        let max_scroll = modal_body_max_scroll(modal, &draft, w, h);
+    with_active_modal_scroll(controller, |modal, max_scroll| {
         modal.clamp_body_scroll(max_scroll);
         if delta < 0 {
             modal.body_scroll = modal.body_scroll.saturating_sub(delta.unsigned_abs());
         } else {
             modal.body_scroll = (modal.body_scroll + delta.unsigned_abs()).min(max_scroll);
         }
-    }
-}
-
-fn is_newline_key(key: &KeyEvent) -> bool {
-    (key.code == KeyCode::Enter
-        && key
-            .modifiers
-            .intersects(KeyModifiers::SHIFT | KeyModifiers::ALT | KeyModifiers::CONTROL))
-        || (key.code == KeyCode::Char('j') && key.modifiers.contains(KeyModifiers::CONTROL))
-        || key.code == KeyCode::Char('\n')
+    });
 }
 
 pub fn handle_btw_key<B: TerminalBackend>(

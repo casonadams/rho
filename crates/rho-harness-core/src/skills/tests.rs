@@ -1,5 +1,6 @@
 use super::*;
 use std::path::{Path, PathBuf};
+use test_case::test_case;
 
 struct SkillFixture {
     _root: crate::test_support::TestDir,
@@ -24,21 +25,44 @@ fn fixture() -> SkillFixture {
     }
 }
 
+impl SkillFixture {
+    fn user_skills(&self) -> PathBuf {
+        self.home_dir.join(".agents/skills")
+    }
+
+    fn project_skills(&self) -> PathBuf {
+        self.project_dir.join(".agents/skills")
+    }
+
+    fn resolve(&self) -> Vec<ResolvedSkill> {
+        resolved_skills_for_paths(SkillResolutionPaths {
+            project_dir: Some(&self.project_dir),
+            home_dir: Some(&self.home_dir),
+        })
+    }
+
+    fn resolve_user_only(&self) -> Vec<ResolvedSkill> {
+        resolved_skills_for_paths(SkillResolutionPaths {
+            project_dir: None,
+            home_dir: Some(&self.home_dir),
+        })
+    }
+}
+
+fn find<'a>(resolved: &'a [ResolvedSkill], name: &str) -> &'a ResolvedSkill {
+    resolved
+        .iter()
+        .find(|skill| skill.metadata.name == name)
+        .unwrap_or_else(|| panic!("skill {name} not resolved"))
+}
+
 fn write_skill(dir: &Path, name: &str, body: &str) {
-    let skill_dir = dir.join(name);
-    std::fs::create_dir_all(&skill_dir).unwrap();
-    std::fs::write(skill_dir.join("SKILL.md"), body).unwrap();
+    crate::test_support::write_file(&dir.join(name).join("SKILL.md"), body);
 }
 
 #[test]
 fn empty_directories_resolve_to_no_skills() {
-    let fixture = fixture();
-    let paths = SkillResolutionPaths {
-        project_dir: Some(&fixture.project_dir),
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
-    assert!(resolved.is_empty());
+    assert!(fixture().resolve().is_empty());
 }
 
 fn write_ignored_skills(fixture: &SkillFixture) {
@@ -57,16 +81,12 @@ fn write_ignored_skills(fixture: &SkillFixture) {
 fn user_skill_resolves_with_user_origin_and_content() {
     let fixture = fixture();
     let plan_content = "---\nname: plan\ndescription: User plan override\n---\n# Custom Plan\n";
-    write_skill(&fixture.home_dir.join(".agents/skills"), "plan", plan_content);
+    write_skill(&fixture.user_skills(), "plan", plan_content);
     write_ignored_skills(&fixture);
 
-    let paths = SkillResolutionPaths {
-        project_dir: None,
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
+    let resolved = fixture.resolve_user_only();
     assert_eq!(resolved.len(), 1);
-    let plan = resolved.iter().find(|s| s.metadata.name == "plan").unwrap();
+    let plan = find(&resolved, "plan");
     let actual = (
         plan.origin,
         plan.metadata.description.as_str(),
@@ -86,14 +106,14 @@ fn assert_skill_entry(skill: &ResolvedSkill, origin: SkillOrigin, desc: &str, ma
 }
 
 fn seed_override_skills(fixture: &SkillFixture) {
-    let home = fixture.home_dir.join(".agents/skills");
+    let home = fixture.user_skills();
     write_skill(
         &home,
         "plan",
         "---\nname: plan\ndescription: User plan\n---\n# User Plan\n",
     );
     write_skill(
-        &fixture.project_dir.join(".agents/skills"),
+        &fixture.project_skills(),
         "plan",
         "---\nname: plan\ndescription: Project plan\n---\n# Project Plan\n",
     );
@@ -108,34 +128,31 @@ fn seed_override_skills(fixture: &SkillFixture) {
 fn project_override_beats_user_and_user_additions_survive() {
     let fixture = fixture();
     seed_override_skills(&fixture);
-    let paths = SkillResolutionPaths {
-        project_dir: Some(&fixture.project_dir),
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
-    let plan = resolved.iter().find(|s| s.metadata.name == "plan").unwrap();
-    assert_skill_entry(plan, SkillOrigin::Project, "Project plan", "# Project Plan");
-
-    let notes = resolved.iter().find(|s| s.metadata.name == "team-notes").unwrap();
-    assert_skill_entry(notes, SkillOrigin::User, "User notes workflow", "# Notes");
+    let resolved = fixture.resolve();
+    assert_skill_entry(
+        find(&resolved, "plan"),
+        SkillOrigin::Project,
+        "Project plan",
+        "# Project Plan",
+    );
+    assert_skill_entry(
+        find(&resolved, "team-notes"),
+        SkillOrigin::User,
+        "User notes workflow",
+        "# Notes",
+    );
 }
 
 #[test]
 fn flat_skill_files_use_their_file_stem_as_name() {
     let fixture = fixture();
-    let skills_dir = fixture.project_dir.join(".agents/skills");
-    std::fs::create_dir_all(&skills_dir).unwrap();
-    std::fs::write(skills_dir.join("deploy.md"), "# Deploy workflow\nPush builds.\n").unwrap();
+    crate::test_support::write_file(
+        &fixture.project_skills().join("deploy.md"),
+        "# Deploy workflow\nPush builds.\n",
+    );
 
-    let paths = SkillResolutionPaths {
-        project_dir: Some(&fixture.project_dir),
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
-    let deploy = resolved
-        .iter()
-        .find(|skill| skill.metadata.name == "deploy")
-        .expect("flat file stem becomes the skill name");
+    let resolved = fixture.resolve();
+    let deploy = find(&resolved, "deploy");
     assert_eq!(deploy.origin, SkillOrigin::Project);
     assert_eq!(deploy.metadata.description, "Push builds.");
     assert!(
@@ -166,79 +183,60 @@ fn seed_agent_skills(user: &Path, proj: &Path) {
 #[test]
 fn agents_skills_user_and_project_resolution() {
     let fixture = fixture();
-    seed_agent_skills(
-        &fixture.home_dir.join(".agents/skills"),
-        &fixture.project_dir.join(".agents/skills"),
-    );
+    seed_agent_skills(&fixture.user_skills(), &fixture.project_skills());
 
-    let paths = SkillResolutionPaths {
-        project_dir: Some(&fixture.project_dir),
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
-    let shared = resolved.iter().find(|s| s.metadata.name == "shared-tool").unwrap();
+    let resolved = fixture.resolve();
+    let shared = find(&resolved, "shared-tool");
     assert_eq!(
         (shared.origin, shared.metadata.description.as_str()),
         (SkillOrigin::Project, "Override")
     );
-    let lint = resolved.iter().find(|s| s.metadata.name == "repo-lint").unwrap();
-    assert_eq!(lint.origin, SkillOrigin::Project);
+    assert_eq!(find(&resolved, "repo-lint").origin, SkillOrigin::Project);
 }
 
-#[test]
-fn resolved_skills_with_home_respects_explicit_override() {
+enum HomeResolver {
+    Sync,
+    Async,
+}
+
+#[test_case(HomeResolver::Sync; "sync")]
+#[test_case(HomeResolver::Async; "async matches sync")]
+#[tokio::test]
+async fn resolved_skills_with_home_respects_explicit_override(resolver: HomeResolver) {
     let fixture = fixture();
     write_skill(
-        &fixture.home_dir.join(".agents/skills"),
+        &fixture.user_skills(),
         "custom-workflow",
         "---\nname: custom-workflow\ndescription: Custom workflow\n---\n# Workflow\n",
     );
 
-    let resolved = resolved_skills_with_home(Some(&fixture.project_dir), Some(&fixture.home_dir));
-    let skill = resolved.iter().find(|s| s.metadata.name == "custom-workflow").unwrap();
+    let (project, home) = (Some(fixture.project_dir.as_path()), Some(fixture.home_dir.as_path()));
+    let resolved = match resolver {
+        HomeResolver::Sync => resolved_skills_with_home(project, home),
+        HomeResolver::Async => resolved_skills_with_home_async(project, home).await,
+    };
+    let skill = find(&resolved, "custom-workflow");
     assert_eq!(skill.origin, SkillOrigin::User);
     assert_eq!(skill.metadata.description, "Custom workflow");
-}
-
-#[tokio::test]
-async fn resolved_skills_with_home_async_matches_sync() {
-    let fixture = fixture();
-    write_skill(
-        &fixture.home_dir.join(".agents/skills"),
-        "async-workflow",
-        "---\nname: async-workflow\ndescription: Async workflow\n---\n# Async\n",
-    );
-
-    let resolved = resolved_skills_with_home_async(Some(&fixture.project_dir), Some(&fixture.home_dir)).await;
-    let skill = resolved.iter().find(|s| s.metadata.name == "async-workflow").unwrap();
-    assert_eq!(skill.origin, SkillOrigin::User);
-    assert_eq!(skill.metadata.description, "Async workflow");
 }
 
 #[test]
 fn disable_model_invocation_parsed_from_frontmatter() {
     let fixture = fixture();
     write_skill(
-        &fixture.home_dir.join(".agents/skills"),
+        &fixture.user_skills(),
         "slash-only",
         "---\nname: slash-only\ndescription: Slash command only\ndisable-model-invocation: true\n---\n# Slash only\n",
     );
     write_skill(
-        &fixture.home_dir.join(".agents/skills"),
+        &fixture.user_skills(),
         "model-enabled",
         "---\nname: model-enabled\ndescription: Model enabled\ndisable_model_invocation: false\n---\n# Model enabled\n",
     );
 
-    let paths = SkillResolutionPaths {
-        project_dir: None,
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
-    let slash_only = resolved.iter().find(|s| s.metadata.name == "slash-only").unwrap();
-    assert!(slash_only.metadata.disable_model_invocation);
-
-    let model_enabled = resolved.iter().find(|s| s.metadata.name == "model-enabled").unwrap();
-    assert!(!model_enabled.metadata.disable_model_invocation);
+    let resolved = fixture.resolve_user_only();
+    assert!(find(&resolved, "slash-only").metadata.disable_model_invocation);
+    assert!(!find(&resolved, "model-enabled").metadata.disable_model_invocation);
 }
 
 #[test]
@@ -260,12 +258,10 @@ fn test_is_skill_path() {
 fn claude_skills_and_commands_discovered_with_precedence() {
     let fixture = fixture();
     // User claude dirs are ignored
-    std::fs::create_dir_all(fixture.home_dir.join(".claude/commands")).unwrap();
-    std::fs::write(
-        fixture.home_dir.join(".claude/commands/user-cmd.md"),
+    crate::test_support::write_file(
+        &fixture.home_dir.join(".claude/commands/user-cmd.md"),
         "---\ndescription: User claude command\n---\n# User command\n",
-    )
-    .unwrap();
+    );
     write_skill(
         &fixture.home_dir.join(".claude/skills"),
         "user-skill",
@@ -273,12 +269,10 @@ fn claude_skills_and_commands_discovered_with_precedence() {
     );
 
     // Project claude command
-    std::fs::create_dir_all(fixture.project_dir.join(".claude/commands")).unwrap();
-    std::fs::write(
-        fixture.project_dir.join(".claude/commands/proj-cmd.md"),
+    crate::test_support::write_file(
+        &fixture.project_dir.join(".claude/commands/proj-cmd.md"),
         "---\ndescription: Project claude command\n---\n# Proj command\n",
-    )
-    .unwrap();
+    );
 
     // Project claude skill overridden by .agents/skills
     write_skill(
@@ -287,16 +281,12 @@ fn claude_skills_and_commands_discovered_with_precedence() {
         "---\nname: shared-skill\ndescription: From claude dir\n---\n# Claude\n",
     );
     write_skill(
-        &fixture.project_dir.join(".agents/skills"),
+        &fixture.project_skills(),
         "shared-skill",
         "---\nname: shared-skill\ndescription: From agents dir\n---\n# Agents\n",
     );
 
-    let paths = SkillResolutionPaths {
-        project_dir: Some(&fixture.project_dir),
-        home_dir: Some(&fixture.home_dir),
-    };
-    let resolved = resolved_skills_for_paths(paths);
+    let resolved = fixture.resolve();
 
     assert!(
         resolved
@@ -304,10 +294,9 @@ fn claude_skills_and_commands_discovered_with_precedence() {
             .all(|s| s.metadata.name != "user-cmd" && s.metadata.name != "user-skill")
     );
 
-    let proj_cmd = resolved.iter().find(|s| s.metadata.name == "proj-cmd").unwrap();
-    assert_eq!(proj_cmd.origin, SkillOrigin::Project);
+    assert_eq!(find(&resolved, "proj-cmd").origin, SkillOrigin::Project);
 
-    let shared = resolved.iter().find(|s| s.metadata.name == "shared-skill").unwrap();
+    let shared = find(&resolved, "shared-skill");
     assert_eq!(shared.origin, SkillOrigin::Project);
     assert_eq!(shared.metadata.description, "From agents dir");
 }

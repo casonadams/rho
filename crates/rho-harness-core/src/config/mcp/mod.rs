@@ -231,11 +231,9 @@ pub fn load_project_mcp_config(workspace_dir: &Path) -> Result<Option<McpConfig>
 }
 
 fn read_mcp_root(path: &Path) -> Result<JsonObject> {
-    let content = match std::fs::read_to_string(path) {
-        Ok(content) => content,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(JsonObject::new()),
-        Err(e) => return Err(AppError::Config(format!("Failed to read {}: {e}", path.display()))),
-    };
+    let content = crate::fs::read_to_string_if_exists(path)
+        .map_err(|e| AppError::Config(format!("Failed to read {}: {e}", path.display())))?
+        .unwrap_or_default();
     if content.trim().is_empty() {
         return Ok(JsonObject::new());
     }

@@ -1,8 +1,8 @@
 use super::*;
 use crate::model::{
-    AssistantContent, ChatMessage, ImageContent, TextContent, ToolCall, ToolFunction, ToolResult, ToolResultContent,
-    UserContent,
+    AssistantContent, ChatMessage, ImageContent, TextContent, ToolResult, ToolResultContent, UserContent,
 };
+use crate::test_support::{assistant_with, tool_call};
 use test_case::test_case;
 
 #[test]
@@ -136,13 +136,11 @@ fn test_calculate_context_tokens() {
 fn test_find_token_cut_point_and_tool_pair_preservation() {
     let messages = vec![
         ChatMessage::user("User message 1"),
-        ChatMessage::Assistant {
-            id: None,
-            content: vec![AssistantContent::ToolCall(ToolCall::new(
-                "call-1",
-                ToolFunction::new("read", serde_json::json!({"path": "test.txt"})),
-            ))],
-        },
+        assistant_with(vec![tool_call(
+            "call-1",
+            "read",
+            serde_json::json!({"path": "test.txt"}),
+        )]),
         ChatMessage::User {
             content: vec![UserContent::ToolResult(ToolResult {
                 call: "call-1".to_string(),
@@ -220,29 +218,26 @@ fn context_window_size_for_gpt_6_reasoning_models_is_provider_aware(model: &str,
 
 #[test]
 fn test_estimate_assistant_tool_call_compact_json() {
-    let pretty_call = AssistantContent::ToolCall(ToolCall::new(
+    let pretty_call = tool_call(
         "call-1",
-        ToolFunction::new(
-            "write",
-            serde_json::Value::String("{\n  \"path\": \"hello.rs\",\n  \"content\": \"world\"\n}".to_string()),
-        ),
-    ));
-    let compact_call = AssistantContent::ToolCall(ToolCall::new(
+        "write",
+        serde_json::Value::String("{\n  \"path\": \"hello.rs\",\n  \"content\": \"world\"\n}".to_string()),
+    );
+    let compact_call = tool_call(
         "call-1",
-        ToolFunction::new("write", serde_json::json!({"path": "hello.rs", "content": "world"})),
-    ));
+        "write",
+        serde_json::json!({"path": "hello.rs", "content": "world"}),
+    );
     let tokenizer = ModelTokenizer::for_model("gpt-4");
     let tokens_pretty = estimate_assistant_content_tokens_with(&pretty_call, tokenizer);
     let tokens_compact = estimate_assistant_content_tokens_with(&compact_call, tokenizer);
     assert_eq!(tokens_pretty, tokens_compact);
 
-    let invalid_json_call = AssistantContent::ToolCall(ToolCall::new(
+    let invalid_json_call = tool_call(
         "call-2",
-        ToolFunction::new(
-            "write",
-            serde_json::Value::String("not valid json\nwith newlines".to_string()),
-        ),
-    ));
+        "write",
+        serde_json::Value::String("not valid json\nwith newlines".to_string()),
+    );
     assert!(estimate_assistant_content_tokens_with(&invalid_json_call, tokenizer) > 0);
 
     let text_assistant = AssistantContent::text("hello world");
@@ -274,6 +269,10 @@ fn test_estimate_assistant_tool_call_compact_json() {
     assert!(estimate_assistant_content_tokens_with(&reasoning_assistant, tokenizer) > 0);
 }
 
+fn misses_and_hits(cache: &MessageTokenCache) -> (usize, usize) {
+    (cache.misses(), cache.hits())
+}
+
 #[test]
 fn test_message_token_cache_memoization() {
     let mut cache = MessageTokenCache::new();
@@ -284,14 +283,12 @@ fn test_message_token_cache_memoization() {
     ];
 
     let count1 = cache.estimate_messages_tokens_memoized(&messages, "gpt-4");
-    assert_eq!(cache.misses(), 3);
-    assert_eq!(cache.hits(), 0);
+    assert_eq!(misses_and_hits(&cache), (3, 0));
     assert_eq!(count1, estimate_messages_tokens(&messages, "gpt-4"));
 
     let count2 = cache.estimate_messages_tokens_memoized(&messages, "gpt-4");
     assert_eq!(count2, count1);
-    assert_eq!(cache.misses(), 3);
-    assert_eq!(cache.hits(), 3);
+    assert_eq!(misses_and_hits(&cache), (3, 3));
 }
 
 #[test]
@@ -303,13 +300,11 @@ fn test_message_token_cache_incremental_addition() {
     ];
 
     cache.estimate_messages_tokens_memoized(&messages, "gpt-4");
-    assert_eq!(cache.misses(), 2);
-    assert_eq!(cache.hits(), 0);
+    assert_eq!(misses_and_hits(&cache), (2, 0));
 
     messages.push(ChatMessage::user("Third message newly added"));
     cache.estimate_messages_tokens_memoized(&messages, "gpt-4");
-    assert_eq!(cache.misses(), 3);
-    assert_eq!(cache.hits(), 2);
+    assert_eq!(misses_and_hits(&cache), (3, 2));
 }
 
 #[test]
@@ -340,8 +335,7 @@ fn test_message_token_cache_clear() {
 
     cache.clear();
     assert!(cache.is_empty());
-    assert_eq!(cache.hits(), 0);
-    assert_eq!(cache.misses(), 0);
+    assert_eq!(misses_and_hits(&cache), (0, 0));
 }
 
 #[test]

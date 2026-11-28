@@ -1,4 +1,4 @@
-use super::{SessionManager, temp_dir};
+use super::{SessionManager, new_session, temp_dir};
 use crate::model::ChatMessage;
 use crate::session::compaction::{CompactionDetails, CompactionMetadata, compaction_summary_message};
 use crate::session::tree::{TreeNodeData, TreeNodeKind};
@@ -27,6 +27,17 @@ fn sample_metadata(summary: &str, kept: Option<String>) -> CompactionMetadata {
     }
 }
 
+async fn compact(session: &SessionManager, summary: &str, kept: Option<String>) {
+    session
+        .append_compaction(summary, sample_metadata(summary, kept))
+        .await
+        .unwrap();
+}
+
+async fn active_messages(session: &SessionManager) -> Vec<ChatMessage> {
+    session.load_tree().await.unwrap().active_messages()
+}
+
 async fn setup_single_compaction_tree(session: &SessionManager, sid: &str) -> String {
     for n in 0..2 {
         append_turn(session, sid, n).await;
@@ -39,23 +50,18 @@ async fn setup_single_compaction_tree(session: &SessionManager, sid: &str) -> St
 #[tokio::test]
 async fn single_compaction_projects_summary_and_kept_nodes() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
     let turn2_id = setup_single_compaction_tree(&session, &sid).await;
 
-    let meta = sample_metadata("Summary of turns 0 and 1", Some(turn2_id));
-    session
-        .append_compaction("Summary of turns 0 and 1", meta)
-        .await
-        .unwrap();
+    compact(&session, "Summary of turns 0 and 1", Some(turn2_id)).await;
 
-    let intermediate = session.load_tree().await.unwrap().active_messages();
+    let intermediate = active_messages(&session).await;
     assert_eq!(intermediate.len(), 5);
     assert_eq!(intermediate[0], compaction_summary_message("Summary of turns 0 and 1"));
     assert_eq!(intermediate[1], ChatMessage::user("turn 2 prompt"));
 
     append_turn(&session, &sid, 4).await;
-    let active = session.load_tree().await.unwrap().active_messages();
+    let active = active_messages(&session).await;
     assert_eq!(active.len(), 7);
     assert_eq!(active[0], compaction_summary_message("Summary of turns 0 and 1"));
     assert_eq!(active[5], ChatMessage::user("turn 4 prompt"));
@@ -68,19 +74,13 @@ async fn append_first_compaction(session: &SessionManager, sid: &str) {
     append_turn(session, sid, 0).await;
     let t1_id = append_turn(session, sid, 1).await;
     append_turn(session, sid, 2).await;
-    session
-        .append_compaction("Compaction 1", sample_metadata("Compaction 1", t1_id))
-        .await
-        .unwrap();
+    compact(session, "Compaction 1", t1_id).await;
 }
 
 async fn append_second_compaction(session: &SessionManager, sid: &str) {
     let t3_id = append_turn(session, sid, 3).await;
     append_turn(session, sid, 4).await;
-    session
-        .append_compaction("Compaction 2", sample_metadata("Compaction 2", t3_id))
-        .await
-        .unwrap();
+    compact(session, "Compaction 2", t3_id).await;
     append_turn(session, sid, 5).await;
 }
 
@@ -92,11 +92,10 @@ async fn setup_chained_compactions(session: &SessionManager, sid: &str) {
 #[tokio::test]
 async fn chained_compactions_project_latest_summary_and_kept_nodes() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
     setup_chained_compactions(&session, &sid).await;
 
-    let active = session.load_tree().await.unwrap().active_messages();
+    let active = active_messages(&session).await;
     assert_eq!(active.len(), 7);
     assert_eq!(active[0], compaction_summary_message("Compaction 2"));
     assert_eq!(active[1], ChatMessage::user("turn 3 prompt"));
@@ -107,8 +106,7 @@ async fn chained_compactions_project_latest_summary_and_kept_nodes() {
 }
 
 async fn append_branch_a_compaction(session: &SessionManager, sid: &str, a_turn_id: Option<String>) {
-    let meta = sample_metadata("Summary A", a_turn_id);
-    session.append_compaction("Summary A", meta).await.unwrap();
+    compact(session, "Summary A", a_turn_id).await;
     append_turn(session, sid, 2).await;
 }
 
@@ -123,17 +121,16 @@ async fn setup_compaction_branch_a(session: &SessionManager, sid: &str) -> (Opti
 #[tokio::test]
 async fn compaction_branch_isolation() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
     let (root_leaf_id, branch_a_leaf) = setup_compaction_branch_a(&session, &sid).await;
 
     session.switch_branch(root_leaf_id).await.unwrap();
     append_turn(&session, &sid, 10).await;
     append_turn(&session, &sid, 11).await;
-    assert_eq!(session.load_tree().await.unwrap().active_messages().len(), 6);
+    assert_eq!(active_messages(&session).await.len(), 6);
 
     session.switch_branch(branch_a_leaf).await.unwrap();
-    let branch_a_msgs = session.load_tree().await.unwrap().active_messages();
+    let branch_a_msgs = active_messages(&session).await;
     assert_eq!(branch_a_msgs.len(), 5);
     assert_eq!(branch_a_msgs[0], compaction_summary_message("Summary A"));
 }
@@ -141,20 +138,15 @@ async fn compaction_branch_isolation() {
 #[tokio::test]
 async fn compaction_fallback_when_first_kept_node_id_is_none() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
     append_turn(&session, &sid, 0).await;
     append_turn(&session, &sid, 1).await;
 
-    let meta = sample_metadata("Full compaction summary", None);
-    session
-        .append_compaction("Full compaction summary", meta)
-        .await
-        .unwrap();
-    assert_eq!(session.load_tree().await.unwrap().active_messages().len(), 1);
+    compact(&session, "Full compaction summary", None).await;
+    assert_eq!(active_messages(&session).await.len(), 1);
 
     append_turn(&session, &sid, 2).await;
-    let active = session.load_tree().await.unwrap().active_messages();
+    let active = active_messages(&session).await;
     assert_eq!(active.len(), 3);
     assert_eq!(active[0], compaction_summary_message("Full compaction summary"));
 }
@@ -162,15 +154,18 @@ async fn compaction_fallback_when_first_kept_node_id_is_none() {
 #[tokio::test]
 async fn compaction_fallback_when_first_kept_node_id_is_missing() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
     append_turn(&session, &sid, 0).await;
 
-    let meta = sample_metadata("Missing kept node id", Some("non-existent-node-id".to_string()));
-    session.append_compaction("Missing kept node id", meta).await.unwrap();
+    compact(
+        &session,
+        "Missing kept node id",
+        Some("non-existent-node-id".to_string()),
+    )
+    .await;
 
     append_turn(&session, &sid, 1).await;
-    let active = session.load_tree().await.unwrap().active_messages();
+    let active = active_messages(&session).await;
     assert_eq!(active.len(), 3);
     assert_eq!(active[0], compaction_summary_message("Missing kept node id"));
 }
@@ -240,8 +235,7 @@ fn compaction_metadata_non_compaction_node() {
 #[tokio::test]
 async fn split_turn_compaction_omits_prefix_messages() {
     let dir = temp_dir();
-    let session = SessionManager::new(&dir, None).unwrap();
-    let sid = session.session_id.clone();
+    let (session, sid) = new_session(&dir);
 
     session
         .append_messages(
@@ -262,7 +256,7 @@ async fn split_turn_compaction_omits_prefix_messages() {
 
     session.append_compaction("Split turn summary", meta).await.unwrap();
 
-    let active = session.load_tree().await.unwrap().active_messages();
+    let active = active_messages(&session).await;
     assert_eq!(active.len(), 3);
     assert_eq!(active[0], compaction_summary_message("Split turn summary"));
     assert_eq!(active[1], ChatMessage::user("turn 0 tool result"));

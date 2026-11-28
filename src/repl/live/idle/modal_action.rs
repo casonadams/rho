@@ -1,15 +1,15 @@
 use super::super::batch::LiveBatch;
-use super::super::message::finish_branch_switch;
 use super::super::message::types::BranchSwitchContext;
+use super::super::message::{finish_branch_switch, resume_into_transcript};
 use super::super::modal::ModalKeyResult;
 use super::super::modal::actions::{apply_shared_modal_action, open_shared_help_modal, save_or_print_thinking};
-use super::super::navigation::{show_resumed_transcript, show_transcript, update_footer};
+use super::super::navigation::{show_transcript, update_footer};
 use crate::engine::AgentEngine;
 use crate::error::Result;
 use crate::repl::ReplSession;
-use crate::repl::input_reader::TerminalInputReader;
+use crate::repl::input_reader::{PausedInput, TerminalInputReader};
+use crate::repl::live::types::{resume_terminal, suspend_terminal};
 use crate::repl::model_switch::{save_default_model, switch_session_model};
-use crate::repl::session_ops;
 use crate::ui::interactive::{TerminalBackend, TerminalController};
 
 pub(crate) struct ModalActionContext<'a, B: TerminalBackend> {
@@ -103,22 +103,9 @@ async fn handle_session_selected(
     ctx: &mut ModalActionContext<'_, impl TerminalBackend>,
     session_id: String,
 ) -> Result<bool> {
-    let resumed = match session_ops::resume(ctx.session, ctx.engine, &session_id).await {
-        Ok(resumed) => resumed,
-        Err(err) => {
-            ctx.session
-                .renderer
-                .print_status(&session_ops::resume_failed_message(&session_id, &err));
-            ctx.controller.redraw()?;
-            return Ok(true);
-        }
-    };
-    ctx.session.sync_engine_model(ctx.engine).await;
-    show_resumed_transcript(ctx.controller, ctx.session, &resumed.tree);
-    ctx.session
-        .renderer
-        .print_status(&session_ops::resumed_message(&resumed));
-    update_footer(ctx.controller.state_mut(), ctx.session, ctx.engine);
+    if resume_into_transcript(ctx.session, ctx.engine, ctx.controller, &session_id).await {
+        update_footer(ctx.controller.state_mut(), ctx.session, ctx.engine);
+    }
     ctx.controller.redraw()?;
     Ok(true)
 }
@@ -160,15 +147,9 @@ async fn execute_suspended_login<B: TerminalBackend>(
     ctx: &mut ModalActionContext<'_, B>,
     provider: &str,
 ) -> Result<crate::error::Result<()>> {
-    let mut paused = ctx.input.pause()?;
-    paused.drain();
-    ctx.controller.suspend()?;
+    let paused = suspend_terminal(ctx.input, ctx.controller)?;
     let res = crate::cli::login_provider(Some(provider), false, &ctx.session.config, &mut ctx.session.auth_store).await;
-    let c_res = ctx.controller.resume();
-    let i_res = paused.resume();
-    ctx.input.drain();
-    c_res?;
-    i_res?;
+    resume_terminal(ctx.controller, paused, PausedInput::resume_and_drain)?;
     Ok(res)
 }
 

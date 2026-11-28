@@ -252,6 +252,14 @@ mod tests {
         }
     }
 
+    fn finish_jobs(mgr: &JobManager, numbers: impl Iterator<Item = usize>) {
+        for i in numbers {
+            let job_id = job(&format!("job-{i}"));
+            mgr.register(&id("me"), job_id.clone(), "cmd".into());
+            mgr.update_status(&job_id, done(0, "ok"));
+        }
+    }
+
     #[test]
     fn test_job_manager_lifecycle() {
         let mgr = JobManager::default();
@@ -362,11 +370,7 @@ mod tests {
         mgr.register(&id("me"), job("task"), "subagent".into());
         mgr.update_status(&job("task"), done(0, "first round"));
         mgr.register(&id("me"), job("task"), "subagent".into());
-        for i in 0..MAX_FINISHED_JOBS {
-            let job_id = job(&format!("job-{i}"));
-            mgr.register(&id("me"), job_id.clone(), "cmd".into());
-            mgr.update_status(&job_id, done(0, "ok"));
-        }
+        finish_jobs(&mgr, 0..MAX_FINISHED_JOBS);
         assert_eq!(mgr.get(&job("task")).unwrap().status, JobStatus::Running);
         assert!(mgr.has_running(&id("me")));
     }
@@ -380,11 +384,7 @@ mod tests {
         mgr.register(&id("me"), job("job-0"), "cmd".into());
         mgr.attach_log(&job("job-0"), first_log.clone());
         mgr.update_status(&job("job-0"), done(0, "ok"));
-        for i in 1..=MAX_FINISHED_JOBS {
-            let job_id = job(&format!("job-{i}"));
-            mgr.register(&id("me"), job_id.clone(), "cmd".into());
-            mgr.update_status(&job_id, done(0, "ok"));
-        }
+        finish_jobs(&mgr, 1..=MAX_FINISHED_JOBS);
         assert!(mgr.get(&job("job-0")).is_none());
         assert!(!first_log.exists());
         assert_eq!(mgr.lock().jobs.len(), MAX_FINISHED_JOBS);

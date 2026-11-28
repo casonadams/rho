@@ -179,12 +179,12 @@ mod tests {
         assert!(!is_zlib_header(&invalid));
     }
 
-    #[test]
-    fn a_stream_exactly_at_the_cap_is_accepted() {
-        let pdf = pdf_with(&zlib_of_zeros(1 << 20));
-        assert!(ensure_bounded_inflation(&pdf, 1 << 20, 8 << 20).is_ok());
-        let pdf = pdf_with(&zlib_of_zeros((1 << 20) + 1));
-        assert!(ensure_bounded_inflation(&pdf, 1 << 20, 8 << 20).is_err());
+    #[test_case(100 << 10, true; "modest stream")]
+    #[test_case(1 << 20, true; "exactly at the cap")]
+    #[test_case((1 << 20) + 1, false; "one byte over the cap")]
+    fn a_single_stream_is_accepted_up_to_the_cap(inflated_len: usize, accepted: bool) {
+        let pdf = pdf_with(&zlib_of_zeros(inflated_len));
+        assert_eq!(ensure_bounded_inflation(&pdf, 1 << 20, 8 << 20).is_ok(), accepted);
     }
 
     #[test]
@@ -205,9 +205,7 @@ mod tests {
     }
 
     #[test]
-    fn modest_streams_and_non_zlib_bytes_pass() {
-        let pdf = pdf_with(&zlib_of_zeros(100 << 10));
-        assert!(ensure_bounded_inflation(&pdf, 1 << 20, 8 << 20).is_ok());
+    fn non_zlib_bytes_pass() {
         assert!(ensure_bounded_inflation(b"corrupt-pdf-bytes", 1 << 20, 8 << 20).is_ok());
     }
 

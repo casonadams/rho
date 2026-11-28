@@ -25,10 +25,7 @@ impl SessionManager {
                 timestamp: Utc::now(),
                 messages,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }
@@ -56,10 +53,7 @@ impl SessionManager {
                     messages,
                 }
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }
@@ -72,10 +66,7 @@ impl SessionManager {
                 .as_ref()
                 .ok_or_else(|| session_error("run checkpoint is missing"))?;
             let record = promotion_record(state, session_id, checkpoint, messages)?;
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }

@@ -28,10 +28,7 @@ impl TypedTool for MemoryTool {
         let outcome = tokio::task::spawn_blocking(move || run_action(&store, args))
             .await
             .map_err(|e| AppError::Other(anyhow::anyhow!("memory task failed: {e}")))?;
-        Ok(match outcome {
-            Ok(text) => ToolResult::success(text),
-            Err(error) => ToolResult::error(error),
-        })
+        Ok(ToolResult::from_outcome(outcome))
     }
 }
 
@@ -88,11 +85,20 @@ mod tests {
         tool.execute(args).await.unwrap()
     }
 
-    #[tokio::test]
-    async fn the_model_adds_views_and_removes_notes_that_apply_next_session() {
+    fn fixture() -> (crate::test_support::TestDir, MemoryStore, MemoryTool) {
         let dir = crate::test_support::TestDir::new();
         let store = MemoryStore::new(dir.join("memory"), &dir);
         let tool = MemoryTool::new(store.clone());
+        (dir, store, tool)
+    }
+
+    fn assert_error_mentions(result: &ToolResult, needle: &str) {
+        assert!(result.is_error && result.content.contains(needle), "{}", result.content);
+    }
+
+    #[tokio::test]
+    async fn the_model_adds_views_and_removes_notes_that_apply_next_session() {
+        let (_dir, store, tool) = fixture();
 
         let added = call(&tool, json!({ "action": "add", "text": "fidelity tests are slow" })).await;
         call(
@@ -112,11 +118,7 @@ mod tests {
             "{}",
             added.content
         );
-        assert!(
-            duplicate.is_error && duplicate.content.contains("already"),
-            "{}",
-            duplicate.content
-        );
+        assert_error_mentions(&duplicate, "already");
         assert!(
             view.contains("Project notes (") && view.contains("1. fidelity tests are slow"),
             "{view}"
@@ -136,50 +138,33 @@ mod tests {
 
     #[tokio::test]
     async fn actions_missing_their_argument_are_errors() {
-        let dir = crate::test_support::TestDir::new();
-        let tool = MemoryTool::new(MemoryStore::new(dir.join("memory"), &dir));
+        let (_dir, _, tool) = fixture();
         let add = call(&tool, json!({ "action": "add" })).await;
         let remove = call(&tool, json!({ "action": "remove" })).await;
-        assert!(add.is_error && add.content.contains("needs `text`"), "{}", add.content);
-        assert!(
-            remove.is_error && remove.content.contains("needs `index`"),
-            "{}",
-            remove.content
-        );
+        assert_error_mentions(&add, "needs `text`");
+        assert_error_mentions(&remove, "needs `index`");
     }
 
     #[test_case(0; "zero")]
     #[test_case(2; "past the end")]
     #[tokio::test]
     async fn removing_a_missing_note_number_is_an_error_that_changes_nothing(index: usize) {
-        let dir = crate::test_support::TestDir::new();
-        let store = MemoryStore::new(dir.join("memory"), &dir);
-        let tool = MemoryTool::new(store.clone());
+        let (_dir, store, tool) = fixture();
         call(&tool, json!({ "action": "add", "text": "only note" })).await;
         let result = call(&tool, json!({ "action": "remove", "index": index })).await;
-        assert!(
-            result.is_error && result.content.contains("no note"),
-            "{}",
-            result.content
-        );
+        assert_error_mentions(&result, "no note");
         assert_eq!(store.notes(MemoryScope::Project).unwrap(), ["only note"]);
     }
 
     #[tokio::test]
     async fn a_note_that_looks_like_a_credential_is_refused() {
-        let dir = crate::test_support::TestDir::new();
-        let store = MemoryStore::new(dir.join("memory"), &dir);
-        let tool = MemoryTool::new(store.clone());
+        let (_dir, store, tool) = fixture();
         let result = call(
             &tool,
             json!({ "action": "add", "text": "api key sk-abcdefghijklmnopqrstuvwx" }),
         )
         .await;
-        assert!(
-            result.is_error && result.content.contains("credential"),
-            "{}",
-            result.content
-        );
+        assert_error_mentions(&result, "credential");
         assert!(store.notes(MemoryScope::Project).unwrap().is_empty());
     }
 }

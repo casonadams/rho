@@ -1,5 +1,6 @@
 use super::super::serialize::{MAX_TOOL_RESULT_CHARS, serialize_conversation};
-use crate::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, ToolResult, UserContent};
+use crate::model::{AssistantContent, ChatMessage, ToolResult, UserContent};
+use crate::test_support::{assistant_with, tool_call};
 use serde_json::json;
 
 #[test]
@@ -19,9 +20,7 @@ fn test_serialize_conversation_basic() {
 }
 
 fn tool_result_msg(id: &str, text: &str) -> ChatMessage {
-    ChatMessage::User {
-        content: vec![UserContent::ToolResult(ToolResult::new(id, "read", text))],
-    }
+    named_tool_result_msg(id, "read", text)
 }
 
 #[test]
@@ -55,21 +54,10 @@ fn test_serialize_tool_oversized_and_unicode() {
 
 #[test]
 fn test_serialize_conversation_assistant_tool_call() {
-    let msg = ChatMessage::Assistant {
-        id: None,
-        content: vec![
-            AssistantContent::text("Let me inspect the file."),
-            AssistantContent::ToolCall(ToolCall::new(
-                "call-5",
-                ToolFunction::new(
-                    "read",
-                    serde_json::json!({
-                        "path": "src/main.rs"
-                    }),
-                ),
-            )),
-        ],
-    };
+    let msg = assistant_with(vec![
+        AssistantContent::text("Let me inspect the file."),
+        tool_call("call-5", "read", json!({"path": "src/main.rs"})),
+    ]);
 
     let transcript = serialize_conversation(&[msg]);
     assert!(transcript.contains("[Assistant]: Let me inspect the file."));
@@ -161,13 +149,7 @@ fn large_tool_arguments_are_replaced_by_a_line_count_summary() {
         ),
     ];
     for (tool, args, lines, leaked) in cases {
-        let msg = ChatMessage::Assistant {
-            id: None,
-            content: vec![AssistantContent::ToolCall(ToolCall::new(
-                "call-1",
-                ToolFunction::new(tool, args.clone()),
-            ))],
-        };
+        let msg = assistant_with(vec![tool_call("call-1", tool, args.clone())]);
 
         let transcript = serialize_conversation(&[msg]);
         assert!(
@@ -184,34 +166,14 @@ fn large_tool_arguments_are_replaced_by_a_line_count_summary() {
 
 #[test]
 fn test_serialize_conversation_small_write_and_edit_preserved() {
-    let msg = ChatMessage::Assistant {
-        id: None,
-        content: vec![
-            AssistantContent::ToolCall(ToolCall::new(
-                "call-w",
-                ToolFunction::new(
-                    "write",
-                    serde_json::json!({
-                        "path": "hello.txt",
-                        "content": "short text",
-                    }),
-                ),
-            )),
-            AssistantContent::ToolCall(ToolCall::new(
-                "call-e",
-                ToolFunction::new(
-                    "edit",
-                    serde_json::json!({
-                        "path": "hello.txt",
-                        "edits": [{
-                            "oldText": "short",
-                            "newText": "tiny",
-                        }]
-                    }),
-                ),
-            )),
-        ],
-    };
+    let msg = assistant_with(vec![
+        tool_call("call-w", "write", json!({"path": "hello.txt", "content": "short text"})),
+        tool_call(
+            "call-e",
+            "edit",
+            json!({"path": "hello.txt", "edits": [{"oldText": "short", "newText": "tiny"}]}),
+        ),
+    ]);
 
     let transcript = serialize_conversation(&[msg]);
     assert!(transcript.contains("\"content\":\"short text\""));

@@ -14,7 +14,7 @@ use executor::{Executor, Frame};
 use report::RunLog;
 use resume::Replay;
 use rho_harness_core::text::truncate_chars;
-use rho_harness_core::workflow::{AgentNode, ModelRole, Node, NodeKind, WorkflowBundle, WorkflowCatalog};
+use rho_harness_core::workflow::{AgentNode, ModelRole, NodeKind, WorkflowBundle, WorkflowCatalog};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -39,21 +39,14 @@ pub struct WorkflowRunner {
     home_dir: Option<PathBuf>,
 }
 
-fn collect_agents<'a>(nodes: &'a [Node], into: &mut Vec<&'a AgentNode>) {
-    for node in nodes {
-        if let NodeKind::Agent(agent) = &node.kind {
-            into.push(agent);
-        }
-        for body in node.kind.bodies() {
-            collect_agents(body, into);
-        }
-    }
-}
-
 fn bundle_agents(bundle: &WorkflowBundle) -> Vec<&AgentNode> {
     let mut agents = Vec::new();
     for wf in std::iter::once(&bundle.entry).chain(bundle.workflows.values()) {
-        collect_agents(&wf.body, &mut agents);
+        executor::visit_nodes(&wf.body, &mut |node| {
+            if let NodeKind::Agent(agent) = &node.kind {
+                agents.push(agent);
+            }
+        });
     }
     agents
 }

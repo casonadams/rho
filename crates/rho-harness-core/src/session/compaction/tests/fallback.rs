@@ -1,5 +1,7 @@
 use super::super::fallback::generate_fallback_summary;
-use crate::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, ToolResult, UserContent};
+use crate::model::{AssistantContent, ChatMessage, ToolResult, UserContent};
+use crate::test_support::{assistant_with, tool_call};
+use serde_json::json;
 
 #[test]
 fn test_fallback_summary_empty_messages() {
@@ -37,20 +39,11 @@ fn fallback_goal_skips_the_injected_git_status_line() {
 fn test_fallback_summary_extracts_goal_and_tool_calls() {
     let messages = vec![
         ChatMessage::user("Refactor database pooling"),
-        ChatMessage::Assistant {
-            id: None,
-            content: vec![
-                AssistantContent::text("Starting pool implementation."),
-                AssistantContent::ToolCall(ToolCall::new(
-                    "c1",
-                    ToolFunction::new("edit", serde_json::json!({"path": "./src/pool.rs"})),
-                )),
-                AssistantContent::ToolCall(ToolCall::new(
-                    "c2",
-                    ToolFunction::new("bash", serde_json::json!({"command": "cargo check"})),
-                )),
-            ],
-        },
+        assistant_with(vec![
+            AssistantContent::text("Starting pool implementation."),
+            tool_call("c1", "edit", json!({"path": "./src/pool.rs"})),
+            tool_call("c2", "bash", json!({"command": "cargo check"})),
+        ]),
     ];
 
     let summary = generate_fallback_summary(&messages, None, None);
@@ -87,13 +80,11 @@ fn sample_prior_summary() -> &'static str {
 
 #[test]
 fn test_fallback_summary_preserves_prior_summary() {
-    let messages = vec![ChatMessage::Assistant {
-        id: None,
-        content: vec![AssistantContent::ToolCall(ToolCall::new(
-            "c3",
-            ToolFunction::new("write".to_string(), serde_json::json!({"path": "src/jwt.rs"})),
-        ))],
-    }];
+    let messages = vec![assistant_with(vec![tool_call(
+        "c3",
+        "write",
+        json!({"path": "src/jwt.rs"}),
+    )])];
     let summary = generate_fallback_summary(&messages, Some(sample_prior_summary()), None);
     let expected = [
         "## Goal\nInitial authentication flow",
@@ -123,16 +114,11 @@ fn test_fallback_summary_with_custom_instructions() {
 fn test_fallback_summary_bounds_done_items() {
     let mut messages = Vec::new();
     for i in 0..25 {
-        messages.push(ChatMessage::Assistant {
-            id: None,
-            content: vec![AssistantContent::ToolCall(ToolCall::new(
-                format!("call-{i}"),
-                ToolFunction::new(
-                    "write".to_string(),
-                    serde_json::json!({"path": format!("src/file_{i}.rs")}),
-                ),
-            ))],
-        });
+        messages.push(assistant_with(vec![tool_call(
+            format!("call-{i}"),
+            "write",
+            json!({"path": format!("src/file_{i}.rs")}),
+        )]));
     }
 
     let summary = generate_fallback_summary(&messages, None, None);

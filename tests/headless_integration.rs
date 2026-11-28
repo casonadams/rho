@@ -5,21 +5,12 @@ use rho::config::Config;
 use rho::engine::eval::mock::{MockEngineConfig, mock_engine};
 use rho::engine::runner::TurnRequest;
 use rho::presentation::{RecordingSink, StructuredPresenter, UiEnvelope, UiEvent};
-use rho_engine::provider::adapter::{MockAdapter, ModelStreamEvent};
-use rho_harness_core::model::{ToolCall, ToolFunction};
+use rho_engine::provider::adapter::MockAdapter;
 use serde_json::json;
 use std::sync::Arc;
 
 fn setup_headless_model(path: &str) -> Arc<MockAdapter> {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-        "call_1",
-        ToolFunction::new("read", json!({"path": path})),
-    )))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text(
-        "The file contains: headless content".to_string(),
-    ))]);
-    model
+    crate::tool_then_text_model("read", json!({"path": path}), "The file contains: headless content")
 }
 
 fn assert_headless_tool_events(events: &[UiEvent], file_path: &str) {

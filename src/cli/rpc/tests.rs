@@ -202,6 +202,13 @@ async fn read_response(reader: &mut ClientReader) -> RpcResponse {
     reader.read_message::<RpcResponse>().await.unwrap().unwrap()
 }
 
+async fn assert_failure_response(reader: &mut ClientReader, command: &str, error: &str) {
+    let resp = read_response(reader).await;
+    assert_eq!(resp.command, command);
+    assert!(!resp.success);
+    assert!(resp.error.unwrap().contains(error));
+}
+
 #[tokio::test]
 async fn test_rpc_state_command_and_get_tree() {
     let (mut client_reader, mut writer, temp_dir) = rpc_fixture("rpc_tree_test");
@@ -383,10 +390,7 @@ async fn engine_changes_are_rejected_while_a_turn_is_running() {
 
     for (command, name) in commands {
         handle_config_update_cmd(command, None, &mut ctx).await.unwrap();
-        let resp = read_response(&mut client_reader).await;
-        assert_eq!(resp.command, name);
-        assert!(!resp.success);
-        assert!(resp.error.unwrap().contains("turn is in progress"));
+        assert_failure_response(&mut client_reader, name, "turn is in progress").await;
     }
 }
 
@@ -775,10 +779,7 @@ async fn switching_to_an_unknown_node_over_rpc_reports_failure() {
             .unwrap()
     );
 
-    let resp = read_response(&mut client_reader).await;
-    assert_eq!(resp.command, "switch_branch");
-    assert!(!resp.success);
-    assert!(resp.error.unwrap().contains("nonexistent-node-xyz"));
+    assert_failure_response(&mut client_reader, "switch_branch", "nonexistent-node-xyz").await;
 }
 
 #[tokio::test]
@@ -797,10 +798,7 @@ async fn steering_over_rpc_reports_failure_once_the_queue_is_full() {
         .await
         .unwrap();
 
-    let resp = read_response(&mut client_reader).await;
-    assert_eq!(resp.command, "steer");
-    assert!(!resp.success);
-    assert!(resp.error.unwrap().contains("queue is full"));
+    assert_failure_response(&mut client_reader, "steer", "queue is full").await;
 }
 
 #[tokio::test]

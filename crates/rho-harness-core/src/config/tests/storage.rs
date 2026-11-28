@@ -4,9 +4,46 @@ use super::sample_cli;
 use rho_test_support::EnvVarGuard;
 use test_case::test_case;
 
+fn saved_text(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join("config.toml")).unwrap()
+}
+
 fn saved_file(dir: &std::path::Path) -> FileConfig {
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    toml::from_str(&content).unwrap()
+    toml::from_str(&saved_text(dir)).unwrap()
+}
+
+fn write_config(dir: &std::path::Path, text: &str) {
+    std::fs::write(dir.join("config.toml"), text).unwrap();
+}
+
+fn default_model_settings(config: &Config) -> (&str, &str, Option<&str>, Option<&str>) {
+    (
+        config.model.as_str(),
+        config.provider.as_str(),
+        config.thinking_level.as_deref(),
+        config.default_model.as_deref(),
+    )
+}
+
+type SavedUi<'a> = (
+    Option<bool>,
+    Option<&'a str>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<&'a str>,
+);
+
+fn saved_ui(file: &FileConfig) -> SavedUi<'_> {
+    let ui = file.ui.as_ref().expect("ui section present");
+    (
+        file.show_label,
+        ui.block_style.as_deref(),
+        ui.agent_block_output,
+        ui.hide_thinking,
+        ui.tools_expanded,
+        ui.cursor.as_deref(),
+    )
 }
 
 #[test]
@@ -61,14 +98,8 @@ fn test_config_file_loads_model_provider_and_thinking_level() {
     let dir = config_dir_with(&[("model", "gemini/gemini-2.0-flash"), ("thinking_level", "high")]);
 
     let config = load_config_with_rho_home(&dir);
-    let actual = (
-        config.model.as_str(),
-        config.provider.as_str(),
-        config.thinking_level.as_deref(),
-        config.default_model.as_deref(),
-    );
     assert_eq!(
-        actual,
+        default_model_settings(&config),
         (
             "gemini-2.0-flash",
             "gemini",
@@ -82,17 +113,11 @@ fn test_config_file_loads_model_provider_and_thinking_level() {
 fn test_config_file_aliases_load_correctly() {
     let dir = crate::test_support::temp_dir();
     let toml = "default_thinking = \"medium\"\n[models]\ndefault = \"anthropic/claude-3-7-sonnet-20250219\"\n";
-    std::fs::write(dir.join("config.toml"), toml).unwrap();
+    write_config(&dir, toml);
 
     let config = load_config_with_rho_home(&dir);
-    let actual = (
-        config.model.as_str(),
-        config.provider.as_str(),
-        config.thinking_level.as_deref(),
-        config.default_model.as_deref(),
-    );
     assert_eq!(
-        actual,
+        default_model_settings(&config),
         (
             "claude-3-7-sonnet-20250219",
             "anthropic",
@@ -121,9 +146,7 @@ fn rho_config_accepts_the_same_boolean_syntax_as_environment_overrides() {
         ("0", false),
     ] {
         Config::set_file_value(&dir, "show_label", input).unwrap();
-        let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-        let file: FileConfig = toml::from_str(&content).unwrap();
-        assert_eq!(file.show_label, Some(expected), "{input:?}");
+        assert_eq!(saved_file(&dir).show_label, Some(expected), "{input:?}");
     }
     assert!(Config::set_file_value(&dir, "show_label", "maybe").is_err());
     Config::set_file_value(&dir, "max_turns", " 12 ").unwrap();
@@ -158,10 +181,7 @@ fn malformed_dotenv_file_is_reported_as_a_warning_and_loading_continues() {
 
 #[test]
 fn test_set_file_value_persists_and_validates() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "model", "gpt-test").unwrap();
-    Config::set_file_value(&dir, "max_turns", "7").unwrap();
+    let dir = config_dir_with(&[("model", "gpt-test"), ("max_turns", "7")]);
     let file = saved_file(&dir);
     let actual = (file.models.default.as_deref(), file.max_turns);
     assert_eq!(actual, (Some("gpt-test"), Some(7)));
@@ -213,7 +233,7 @@ async fn test_save_default_model_persists_both_fields(
         config.default_model.as_deref(),
     );
     assert_eq!(actual, (expected_model, expected_provider, Some(spec.as_str())));
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    let content = saved_text(&dir);
     assert!(
         content.contains(&format!("[models]\ndefault = \"{spec}\"")),
         "{content}"
@@ -228,21 +248,15 @@ async fn test_save_default_thinking_level_persists() {
         .await
         .unwrap();
 
-    let thinking_level = {
-        let _env = EnvVarGuard::set("RHO_HOME", dir.to_str().unwrap());
-        Config::load(None).unwrap().thinking_level
-    };
-    assert_eq!(thinking_level.as_deref(), Some("high"));
+    let config = load_config_with_rho_home(&dir);
+    assert_eq!(config.thinking_level.as_deref(), Some("high"));
 }
 
 #[test]
 fn test_config_file_model_infers_provider_when_unspecified() {
-    let dir = crate::test_support::temp_dir();
+    let dir = config_dir_with(&[("model", "gemini-2.0-flash")]);
 
-    Config::set_file_value(&dir, "model", "gemini-2.0-flash").unwrap();
-
-    let _env = EnvVarGuard::set("RHO_HOME", dir.to_str().unwrap());
-    let config = Config::load(None).unwrap();
+    let config = load_config_with_rho_home(&dir);
     assert_eq!(config.model, "gemini-2.0-flash");
     assert_eq!(config.provider, "gemini");
 }
@@ -258,35 +272,41 @@ async fn test_save_ui_settings_async_helpers_persist() {
     Config::save_ui_cursor_async(&dir, "hardware").await.unwrap();
     Config::save_show_label_async(&dir, true).await.unwrap();
 
-    let file = saved_file(&dir);
-    assert_eq!(file.show_label, Some(true));
-    let ui = file.ui.expect("ui section present");
-    assert_eq!(ui.block_style.as_deref(), Some("solid"));
-    assert_eq!(ui.agent_block_output, Some(true));
-    assert_eq!(ui.hide_thinking, Some(true));
-    assert_eq!(ui.tools_expanded, Some(true));
-    assert_eq!(ui.cursor.as_deref(), Some("hardware"));
+    assert_eq!(
+        saved_ui(&saved_file(&dir)),
+        (
+            Some(true),
+            Some("solid"),
+            Some(true),
+            Some(true),
+            Some(true),
+            Some("hardware")
+        )
+    );
 }
 
 #[test]
 fn test_set_file_value_ui_keys_and_aliases() {
-    let dir = crate::test_support::temp_dir();
+    let dir = config_dir_with(&[
+        ("ui.block_style", "border"),
+        ("ui.agent_block_output", "true"),
+        ("ui.hide_thinking", "true"),
+        ("ui.tools_expanded", "false"),
+        ("ui.cursor", "hardware"),
+        ("show_label", "true"),
+    ]);
 
-    Config::set_file_value(&dir, "ui.block_style", "border").unwrap();
-    Config::set_file_value(&dir, "ui.agent_block_output", "true").unwrap();
-    Config::set_file_value(&dir, "ui.hide_thinking", "true").unwrap();
-    Config::set_file_value(&dir, "ui.tools_expanded", "false").unwrap();
-    Config::set_file_value(&dir, "ui.cursor", "hardware").unwrap();
-    Config::set_file_value(&dir, "show_label", "true").unwrap();
-
-    let file = saved_file(&dir);
-    assert_eq!(file.show_label, Some(true));
-    let ui = file.ui.expect("ui section present");
-    assert_eq!(ui.block_style.as_deref(), Some("border"));
-    assert_eq!(ui.agent_block_output, Some(true));
-    assert_eq!(ui.hide_thinking, Some(true));
-    assert_eq!(ui.tools_expanded, Some(false));
-    assert_eq!(ui.cursor.as_deref(), Some("hardware"));
+    assert_eq!(
+        saved_ui(&saved_file(&dir)),
+        (
+            Some(true),
+            Some("border"),
+            Some(true),
+            Some(true),
+            Some(false),
+            Some("hardware")
+        )
+    );
 
     Config::set_file_value(&dir, "agent_box", "false").unwrap();
     Config::set_file_value(&dir, "thinking_hidden", "false").unwrap();
@@ -301,14 +321,14 @@ fn test_set_file_value_ui_keys_and_aliases() {
 
 #[tokio::test]
 async fn test_set_file_value_tools_and_permissions_keys() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "tools.web.search.default", "duckduckgo").unwrap();
-    Config::set_file_value(&dir, "tools.web.search.enabled", "false").unwrap();
-    Config::set_file_value(&dir, "tools.web.fetch.enabled", "false").unwrap();
-    Config::set_file_value(&dir, "tools.lsp.enabled", "false").unwrap();
-    Config::set_file_value(&dir, "mcp.enabled", "false").unwrap();
-    Config::set_file_value(&dir, "permission.enabled", "false").unwrap();
+    let dir = config_dir_with(&[
+        ("tools.web.search.default", "duckduckgo"),
+        ("tools.web.search.enabled", "false"),
+        ("tools.web.fetch.enabled", "false"),
+        ("tools.lsp.enabled", "false"),
+        ("mcp.enabled", "false"),
+        ("permission.enabled", "false"),
+    ]);
 
     let file = saved_file(&dir);
 
@@ -352,15 +372,15 @@ async fn test_set_file_value_tools_and_permissions_keys() {
 
 #[test]
 fn test_set_file_value_limits_keys() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "max_output_tokens", "4096").unwrap();
-    Config::set_file_value(&dir, "max_turns", "50").unwrap();
-    Config::set_file_value(&dir, "context_limit", "128000").unwrap();
-    Config::set_file_value(&dir, "context_window_messages", "20").unwrap();
-    Config::set_file_value(&dir, "compaction_max_bytes", "65536").unwrap();
-    Config::set_file_value(&dir, "reserve_tokens", "2000").unwrap();
-    Config::set_file_value(&dir, "keep_recent_tokens", "1000").unwrap();
+    let dir = config_dir_with(&[
+        ("max_output_tokens", "4096"),
+        ("max_turns", "50"),
+        ("context_limit", "128000"),
+        ("context_window_messages", "20"),
+        ("compaction_max_bytes", "65536"),
+        ("reserve_tokens", "2000"),
+        ("keep_recent_tokens", "1000"),
+    ]);
 
     let file = saved_file(&dir);
 
@@ -375,16 +395,16 @@ fn test_set_file_value_limits_keys() {
 
 #[test]
 fn test_set_file_value_network_and_retention_keys() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "search_min_interval_ms", "500").unwrap();
-    Config::set_file_value(&dir, "search_timeout_sec", "15").unwrap();
-    Config::set_file_value(&dir, "fetch_timeout_sec", "20").unwrap();
-    Config::set_file_value(&dir, "fetch_limit", "10").unwrap();
-    Config::set_file_value(&dir, "fetch_max_bytes", "1048576").unwrap();
-    Config::set_file_value(&dir, "output_max_bytes", "524288").unwrap();
-    Config::set_file_value(&dir, "allow_private_network", "true").unwrap();
-    Config::set_file_value(&dir, "session_retention_days", "14").unwrap();
+    let dir = config_dir_with(&[
+        ("search_min_interval_ms", "500"),
+        ("search_timeout_sec", "15"),
+        ("fetch_timeout_sec", "20"),
+        ("fetch_limit", "10"),
+        ("fetch_max_bytes", "1048576"),
+        ("output_max_bytes", "524288"),
+        ("allow_private_network", "true"),
+        ("session_retention_days", "14"),
+    ]);
 
     let file = saved_file(&dir);
 
@@ -419,14 +439,14 @@ fn test_set_provider_without_a_default_model_is_an_error() {
 
 #[test]
 fn test_set_file_value_model_provider_cache_and_runtime_mode_keys() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "model", "claude-3-7-sonnet").unwrap();
-    Config::set_file_value(&dir, "thinking_level", "off").unwrap();
-    Config::set_file_value(&dir, "region", "us-east-1").unwrap();
-    Config::set_file_value(&dir, "steering_mode", "all").unwrap();
-    Config::set_file_value(&dir, "follow_up_mode", "one-at-a-time").unwrap();
-    Config::set_file_value(&dir, "cache_retention", "long").unwrap();
+    let dir = config_dir_with(&[
+        ("model", "claude-3-7-sonnet"),
+        ("thinking_level", "off"),
+        ("region", "us-east-1"),
+        ("steering_mode", "all"),
+        ("follow_up_mode", "one-at-a-time"),
+        ("cache_retention", "long"),
+    ]);
     assert!(Config::set_file_value(&dir, "cache_retention", "forever").is_err());
 
     let file = saved_file(&dir);
@@ -461,13 +481,13 @@ fn test_config_file_guard_model() {
 
 #[test]
 fn test_set_file_value_models() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "models.default", "anthropic/claude-3-7-sonnet").unwrap();
-    Config::set_file_value(&dir, "models.guard", "local/qwen2.5-coder:7b").unwrap();
+    let dir = config_dir_with(&[
+        ("models.default", "anthropic/claude-3-7-sonnet"),
+        ("models.guard", "local/qwen2.5-coder:7b"),
+    ]);
 
     let file = saved_file(&dir);
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    let content = saved_text(&dir);
 
     assert_eq!(file.models.default.as_deref(), Some("anthropic/claude-3-7-sonnet"));
     assert_eq!(file.models.role("guard"), Some("local/qwen2.5-coder:7b"));
@@ -529,14 +549,6 @@ plan = "openai/o3"
 future_meta = { temperature = 0.2 }
 "#;
 
-fn write_config(dir: &std::path::Path, text: &str) {
-    std::fs::write(dir.join("config.toml"), text).unwrap();
-}
-
-fn load_file_config(dir: &std::path::Path) -> FileConfig {
-    toml::from_str(&std::fs::read_to_string(dir.join("config.toml")).unwrap()).unwrap()
-}
-
 #[tokio::test]
 async fn saving_a_setting_keeps_keys_this_version_does_not_know() {
     let dir = crate::test_support::temp_dir();
@@ -547,7 +559,7 @@ async fn saving_a_setting_keeps_keys_this_version_does_not_know() {
         .unwrap();
     Config::set_file_value_async(&dir, "max_turns", "7").await.unwrap();
 
-    let saved = load_file_config(&dir);
+    let saved = saved_file(&dir);
     assert_eq!(saved.thinking_level.as_deref(), Some("high"));
     assert_eq!(saved.max_turns, Some(7));
     assert_eq!(saved.models.default.as_deref(), Some("openai/gpt-4o"));
@@ -578,7 +590,7 @@ async fn saving_a_setting_keeps_comments_order_and_unknown_nested_keys() {
     Config::set_file_value(&dir, "ui.hide_thinking", "true").unwrap();
     Config::save_web_search_enabled_async(&dir, false).await.unwrap();
 
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
+    let content = saved_text(&dir);
     let expected = COMMENTED_CONFIG
         .replace("hide_thinking = false", "hide_thinking = true")
         .replace(
@@ -595,8 +607,10 @@ fn saving_a_setting_creates_only_the_missing_tables_it_needs() {
 
     Config::set_file_value(&dir, "tools.web.fetch.enabled", "false").unwrap();
 
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    assert_eq!(content, "max_turns = 3\n\n[tools.web.fetch]\nenabled = false\n");
+    assert_eq!(
+        saved_text(&dir),
+        "max_turns = 3\n\n[tools.web.fetch]\nenabled = false\n"
+    );
 }
 
 #[test]
@@ -607,8 +621,10 @@ fn saving_a_setting_replaces_an_alias_spelling_of_the_same_key() {
     Config::set_file_value(&dir, "ui.hide_thinking", "false").unwrap();
     Config::set_file_value(&dir, "thinking_level", "high").unwrap();
 
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    assert_eq!(content, "thinking_level = \"high\"\n\n[ui]\nhide_thinking = false\n");
+    assert_eq!(
+        saved_text(&dir),
+        "thinking_level = \"high\"\n\n[ui]\nhide_thinking = false\n"
+    );
 }
 
 #[test]
@@ -620,8 +636,7 @@ fn an_invalid_value_is_rejected_without_touching_the_file() {
         assert!(Config::set_file_value(&dir, key, value).is_err(), "{key}");
     }
 
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    assert_eq!(content, COMMENTED_CONFIG);
+    assert_eq!(saved_text(&dir), COMMENTED_CONFIG);
 }
 
 #[tokio::test]
@@ -631,8 +646,7 @@ async fn clearing_the_default_thinking_level_removes_only_that_key() {
 
     Config::save_default_thinking_level_async(&dir, None).await.unwrap();
 
-    let content = std::fs::read_to_string(dir.join("config.toml")).unwrap();
-    assert_eq!(content, "# keep\nmax_turns = 3\n");
+    assert_eq!(saved_text(&dir), "# keep\nmax_turns = 3\n");
 }
 
 #[test]
@@ -677,7 +691,7 @@ async fn saving_a_model_retires_the_legacy_keys_so_the_warning_stops() {
         .await
         .unwrap();
 
-    let saved = load_file_config(&dir);
+    let saved = saved_file(&dir);
     assert_eq!(saved.models.default.as_deref(), Some("openai/gpt-4.1"));
     assert!(!saved.extra.contains_key("model") && !saved.extra.contains_key("provider"));
     let mut config = Config::default();
@@ -687,11 +701,11 @@ async fn saving_a_model_retires_the_legacy_keys_so_the_warning_stops() {
 
 #[test]
 fn custom_and_builtin_model_roles_roundtrip_through_storage() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "models.default", "anthropic/claude-sonnet-4-5").unwrap();
-    Config::set_file_value(&dir, "models.widget", "gemini/gemini-decision-1").unwrap();
-    Config::set_file_value(&dir, "models.my_custom", "openrouter/qwen/qwen3-coder").unwrap();
+    let dir = config_dir_with(&[
+        ("models.default", "anthropic/claude-sonnet-4-5"),
+        ("models.widget", "gemini/gemini-decision-1"),
+        ("models.my_custom", "openrouter/qwen/qwen3-coder"),
+    ]);
 
     let loaded = load_config_with_rho_home(&dir);
     assert_eq!(loaded.role_model("widget"), Some("gemini/gemini-decision-1"));
@@ -707,11 +721,11 @@ fn custom_and_builtin_model_roles_roundtrip_through_storage() {
 
 #[test]
 fn recap_settings_roundtrip_through_storage() {
-    let dir = crate::test_support::temp_dir();
-
-    Config::set_file_value(&dir, "recap.enabled", "true").unwrap();
-    Config::set_file_value(&dir, "recap.idle_seconds", "180").unwrap();
-    Config::set_file_value(&dir, "recap.on_resume", "yes").unwrap();
+    let dir = config_dir_with(&[
+        ("recap.enabled", "true"),
+        ("recap.idle_seconds", "180"),
+        ("recap.on_resume", "yes"),
+    ]);
 
     let loaded = load_config_with_rho_home(&dir);
     assert!(loaded.recap.enabled);

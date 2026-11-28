@@ -141,16 +141,16 @@ impl EngineTool for ReadOnlyLsp {
 
 #[cfg(test)]
 mod tests {
+    use super::super::tests::named_tool;
     use super::*;
-    use crate::lsp::test_server::{FakeOptions, fake_manager};
+    use crate::lsp::test_server::{FakeOptions, fake_manager, rust_project};
     use crate::test_support::TestDir;
     use crate::tools::builtin_tools::rerooted;
     use crate::tools::lsp::LspTool;
     use serde_json::json;
     use test_case::test_case;
 
-    #[test]
-    fn a_guard_dropped_outside_a_runtime_forgets_the_workspace_manager() {
+    fn assert_dropped_guard_forgets_the_manager() {
         let dir = project();
         let (manager, _) = fake_manager(&dir, FakeOptions::default());
         crate::lsp::manager::register_manager(&manager);
@@ -160,29 +160,18 @@ mod tests {
         assert!(!crate::lsp::manager::is_registered(&dir));
     }
 
+    #[test]
+    fn a_guard_dropped_outside_a_runtime_forgets_the_workspace_manager() {
+        assert_dropped_guard_forgets_the_manager();
+    }
+
     fn project() -> TestDir {
-        let dir = TestDir::new();
-        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-        std::fs::create_dir(dir.join("src")).unwrap();
-        std::fs::write(dir.join("src/lib.rs"), "fn helper() {}\n").unwrap();
-        dir
+        rust_project("fn helper() {}\n")
     }
 
     #[tokio::test]
     async fn a_guard_dropped_in_a_runtime_forgets_the_manager_before_anything_else_runs() {
-        let dir = project();
-        let (manager, _) = fake_manager(&dir, FakeOptions::default());
-        crate::lsp::manager::register_manager(&manager);
-
-        drop(WorktreeLspGuard(Some(dir.to_path_buf())));
-
-        assert!(!crate::lsp::manager::is_registered(&dir));
-    }
-
-    fn named(name: &'static str) -> Arc<dyn EngineTool> {
-        Arc::new(crate::tools::GenericTool::new(name, "desc", json!({}), |_| async {
-            Ok(ToolResult::success("ok"))
-        }))
+        assert_dropped_guard_forgets_the_manager();
     }
 
     fn lsp_in(dir: &Path) -> Arc<dyn EngineTool> {
@@ -202,7 +191,7 @@ mod tests {
         let full_schema = full.parameters().to_string();
         assert!(full_schema.contains("rename") && full_schema.contains("new_name"));
 
-        let tools = restrict_lsp(vec![named("read"), full]);
+        let tools = restrict_lsp(vec![named_tool("read"), full]);
         let lsp = tools.iter().find(|t| t.name() == "lsp").unwrap();
         let schema = lsp.parameters().to_string();
         assert!(!schema.contains("rename") && !schema.contains("new_name"), "{schema}");
@@ -245,7 +234,7 @@ mod tests {
     #[test_case("write"; "write")]
     fn lsp_keeps_rename_when_the_subagent_can_change_files(writer: &'static str) {
         let dir = project();
-        let tools = restrict_lsp(vec![named(writer), lsp_in(&dir)]);
+        let tools = restrict_lsp(vec![named_tool(writer), lsp_in(&dir)]);
         let lsp = tools.iter().find(|t| t.name() == "lsp").unwrap();
         assert!(lsp.parameters().to_string().contains("rename"));
     }
@@ -295,7 +284,7 @@ mod tests {
         let worktree = project();
         let (manager, launcher) = fake_manager(&worktree, FakeOptions::default());
         let opened: WorktreeLsp = Arc::new(move |_| Arc::clone(&manager));
-        let tools = vec![named("read"), lsp_in(&parent)];
+        let tools = vec![named_tool("read"), lsp_in(&parent)];
 
         let without = rerooted(&tools, &worktree, None, Default::default());
         assert!(without.iter().all(|t| t.name() != "lsp"));
@@ -313,7 +302,7 @@ mod tests {
         let worktree = project();
         let (manager, _) = fake_manager(&worktree, FakeOptions::default());
         let opened: WorktreeLsp = Arc::new(move |_| Arc::clone(&manager));
-        let tools = vec![named("edit"), lsp_in(&worktree)];
+        let tools = vec![named_tool("edit"), lsp_in(&worktree)];
         let rooted = rerooted(&tools, &worktree, Some(&opened), Default::default());
         let lsp = rooted.iter().find(|t| t.name() == "lsp").unwrap();
         assert!(lsp.parameters().to_string().contains("rename"));

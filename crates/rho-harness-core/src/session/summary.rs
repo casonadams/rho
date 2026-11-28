@@ -136,7 +136,7 @@ pub async fn delete_session_async(sessions_dir: &Path, session_id: &str) -> Resu
 mod tests {
     use super::*;
     use crate::model::ChatMessage;
-    use crate::session::SessionManager;
+    use crate::session::tests::new_session;
 
     #[test]
     fn test_jsonl_stem() {
@@ -182,8 +182,7 @@ mod tests {
     async fn test_list_and_summarize_sessions() {
         let dir = crate::test_support::temp_dir();
 
-        let session_a = SessionManager::new(&dir, None).unwrap();
-        let sid_a = session_a.session_id.clone();
+        let (session_a, sid_a) = new_session(&dir);
         session_a.set_session_name("Alpha Session").await.unwrap();
         let msgs_a = vec![
             ChatMessage::user("first question"),
@@ -191,16 +190,14 @@ mod tests {
         ];
         session_a.append_messages(&sid_a, msgs_a).await.unwrap();
 
-        let session_b = SessionManager::new(&dir, None).unwrap();
-        let sid_b = session_b.session_id.clone();
+        let (session_b, sid_b) = new_session(&dir);
         let msgs_b = vec![
             ChatMessage::user("second session prompt"),
             ChatMessage::assistant("second reply"),
         ];
         session_b.append_messages(&sid_b, msgs_b).await.unwrap();
 
-        let session_c = SessionManager::new(&dir, None).unwrap();
-        let sid_c = session_c.session_id.clone();
+        let (_session_c, sid_c) = new_session(&dir);
 
         std::fs::write(dir.join("ignore.txt"), "not a session").unwrap();
 
@@ -241,8 +238,7 @@ mod tests {
     #[tokio::test]
     async fn unloadable_session_file_is_left_out_of_both_listings() {
         let dir = crate::test_support::temp_dir();
-        let session = SessionManager::new(&dir, None).unwrap();
-        let sid = session.session_id.clone();
+        let (_session, sid) = new_session(&dir);
         std::fs::write(dir.join("broken.jsonl"), "not a session header\n").unwrap();
 
         let sync_ids: Vec<String> = list_session_summaries(&dir)
@@ -264,8 +260,7 @@ mod tests {
     #[tokio::test]
     async fn summary_created_at_comes_from_the_session_header_not_the_file_mtime() {
         let dir = crate::test_support::temp_dir();
-        let session = SessionManager::new(&dir, None).unwrap();
-        let sid = session.session_id.clone();
+        let (session, sid) = new_session(&dir);
         session
             .append_messages(&sid, vec![ChatMessage::user("q"), ChatMessage::assistant("a")])
             .await

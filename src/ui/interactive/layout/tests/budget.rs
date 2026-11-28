@@ -21,20 +21,20 @@ fn test_max_modal_height_ratio_constant() {
     assert_eq!(MAX_MODAL_HEIGHT_RATIO, 0.66);
 }
 
+fn modal_cap_at_30_rows() -> usize {
+    (30.0 * MAX_MODAL_HEIGHT_RATIO).round() as usize
+}
+
 #[test]
 fn test_modal_budget_caps_at_66_percent_terminal_height() {
-    let input = sample_budget_input(30, 50, true);
-    let budget = compute_normal_budget(&input);
-    let expected_cap = (30.0 * MAX_MODAL_HEIGHT_RATIO).round() as usize;
-    assert_eq!(budget.editor_max_lines, expected_cap);
+    let budget = compute_normal_budget(&sample_budget_input(30, 50, true));
+    assert_eq!(budget.editor_max_lines, modal_cap_at_30_rows());
 }
 
 #[test]
 fn test_non_modal_budget_does_not_apply_66_percent_cap() {
-    let input = sample_budget_input(30, 50, false);
-    let budget = compute_normal_budget(&input);
-    let modal_cap = (30.0 * MAX_MODAL_HEIGHT_RATIO).round() as usize;
-    assert!(budget.editor_max_lines > modal_cap);
+    let budget = compute_normal_budget(&sample_budget_input(30, 50, false));
+    assert!(budget.editor_max_lines > modal_cap_at_30_rows());
 }
 
 #[test]
@@ -59,19 +59,12 @@ fn test_max_widget_height_ratio_constant() {
     assert_eq!(MAX_WIDGET_HEIGHT_RATIO, 0.60);
 }
 
-#[test]
-fn test_widget_budget_caps_at_60_percent_terminal_height() {
-    let mut input = sample_budget_input(30, 1, false);
-    input.raw_widgets_count = 50;
-    let budget = compute_normal_budget(&input);
-    let expected_cap = (30.0 * MAX_WIDGET_HEIGHT_RATIO).round() as usize;
-    assert_eq!(budget.widget_count, expected_cap);
-}
-
-#[test]
-fn test_collapsed_widget_budget_unaffected_by_cap() {
-    let mut input = sample_budget_input(30, 1, false);
-    input.raw_widgets_count = 8;
-    let budget = compute_normal_budget(&input);
-    assert_eq!(budget.widget_count, 8);
+#[test_case(50, (30.0 * MAX_WIDGET_HEIGHT_RATIO).round() as usize; "capped at 60 percent of the terminal height")]
+#[test_case(8, 8; "collapsed widgets unaffected by the cap")]
+fn test_widget_budget(raw_widgets_count: usize, widget_count: usize) {
+    let input = NormalBudgetInput {
+        raw_widgets_count,
+        ..sample_budget_input(30, 1, false)
+    };
+    assert_eq!(compute_normal_budget(&input).widget_count, widget_count);
 }

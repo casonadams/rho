@@ -65,8 +65,7 @@ fn inspect_bucket(bucket: &Value, now: DateTime<Utc>) -> Option<(String, f64, bo
         .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
         .map(|dt| dt.with_timezone(&Utc));
     let formatted = format_quota_window(fraction, reset_time, now);
-    let is_week = is_weekly_bucket(bucket, reset_time, now);
-    let is_5h = is_5h_bucket(bucket, reset_time, now);
+    let (is_week, is_5h) = classify_window(bucket, reset_time, now);
     Some((formatted, fraction, is_week, is_5h))
 }
 
@@ -160,23 +159,16 @@ fn select_group_buckets<'a>(groups: &'a [Value], target_model: &str) -> Option<&
         .find_map(|g| g.get("buckets").and_then(|b| b.as_array()).filter(|b| !b.is_empty()))
 }
 
-fn is_weekly_bucket(bucket: &Value, reset_time: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    let text = bucket_structural_text(bucket);
-    const WEEKLY: &[&str] = &["week", "7d", "wk", "168h"];
-    if WEEKLY.iter().any(|needle| text.contains(needle)) {
-        return true;
-    }
-    reset_time.is_some_and(|reset| reset.signed_duration_since(now).num_hours() > 36)
-}
+const SHORT_WINDOW_MAX_HOURS: i64 = 36;
 
-fn is_5h_bucket(bucket: &Value, reset_time: Option<DateTime<Utc>>, now: DateTime<Utc>) -> bool {
-    let text = bucket_structural_text(bucket);
+fn classify_window(bucket: &Value, reset_time: Option<DateTime<Utc>>, now: DateTime<Utc>) -> (bool, bool) {
+    const WEEKLY: &[&str] = &["week", "7d", "wk", "168h"];
     const FIVE_HOUR: &[&str] = &["5h", "5 hour", "5hour", "five", "session", "300m"];
-    if FIVE_HOUR.iter().any(|needle| text.contains(needle)) {
-        return true;
-    }
-    reset_time.is_some_and(|reset| {
-        let hours = reset.signed_duration_since(now).num_hours();
-        hours > 0 && hours <= 36
-    })
+    let text = bucket_structural_text(bucket);
+    let named = |needles: &[&str]| needles.iter().any(|needle| text.contains(needle));
+    let hours_to_reset = reset_time.map(|reset| reset.signed_duration_since(now).num_hours());
+    let weekly = named(WEEKLY) || hours_to_reset.is_some_and(|hours| hours > SHORT_WINDOW_MAX_HOURS);
+    let five_hour =
+        named(FIVE_HOUR) || hours_to_reset.is_some_and(|hours| hours > 0 && hours <= SHORT_WINDOW_MAX_HOURS);
+    (weekly, five_hour)
 }

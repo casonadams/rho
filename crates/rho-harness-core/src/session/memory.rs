@@ -43,10 +43,7 @@ impl SessionManager {
                 session_id: session_id.to_string(),
                 timestamp: Utc::now(),
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }

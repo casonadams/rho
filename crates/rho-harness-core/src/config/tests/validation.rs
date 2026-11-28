@@ -17,33 +17,21 @@ fn rejects_colliding_or_bad_provider_name() {
     assert!(config.validate().is_err());
 }
 
-#[test_case("ftp://api.acme.dev"; "non http scheme")]
-#[test_case("not a url"; "not a url")]
-fn rejects_invalid_provider_urls(bad_url: &str) {
-    let mut config = Config::default();
-    config.providers.insert(
-        "test_provider".to_string(),
-        ProviderConfig {
-            base_url: bad_url.to_string(),
-            key_env: None,
-            default_model: None,
-        },
-    );
-    assert!(config.validate().is_err());
-}
-
-#[test]
-fn accepts_https_provider_urls() {
+#[test_case("ftp://api.acme.dev", false; "non http scheme")]
+#[test_case("not a url", false; "not a url")]
+#[test_case("https://api.acme.dev/v1", true; "https")]
+fn provider_urls_must_be_http(url: &str, valid: bool) {
     let mut config = Config::default();
     config.providers.insert(
         "acme".to_string(),
         ProviderConfig {
-            base_url: "https://api.acme.dev/v1".to_string(),
+            base_url: url.to_string(),
             key_env: None,
             default_model: None,
         },
     );
-    config.validate().unwrap();
+    let result = config.validate();
+    assert_eq!(result.is_ok(), valid, "{result:?}");
 }
 
 #[test]

@@ -120,21 +120,13 @@ pub fn get_git_branch(cwd: &Path) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
-    #[test]
-    fn branch_from_git_command_gives_up_on_a_slow_git() {
-        let mut slow = std::process::Command::new("sh");
-        slow.args(["-c", "printf main; exec sleep 5"]);
-        assert_eq!(branch_from_git_command(slow, Duration::from_millis(80)), None);
-    }
-
-    #[test]
-    fn branch_from_git_command_reads_the_branch_name() {
-        let mut fast = std::process::Command::new("sh");
-        fast.args(["-c", "printf 'feat/x\\n'"]);
-        assert_eq!(
-            branch_from_git_command(fast, Duration::from_secs(2)),
-            Some("feat/x".to_string())
-        );
+    #[test_case("printf main; exec sleep 5", Duration::from_millis(80), None; "gives up on a slow git")]
+    #[test_case("printf 'feat/x\\n'", Duration::from_secs(2), Some("feat/x"); "reads the branch name")]
+    fn branch_from_git_command_reads_within_the_timeout(script: &str, timeout: Duration, expected: Option<&str>) {
+        let mut git = std::process::Command::new("sh");
+        git.args(["-c", script]);
+        assert_eq!(branch_from_git_command(git, timeout).as_deref(), expected);
     }
 }

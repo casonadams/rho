@@ -118,6 +118,28 @@ pub fn card() -> View {
         .bg(move || theme().card)
 }
 
+pub fn pill(label: &'static str, selected: impl Fn() -> bool + Copy + 'static) -> nsh_base::ButtonElement {
+    nsh_base::button()
+        .selected(selected)
+        .rounded_full()
+        .border_1()
+        .border_color(move || if selected() { theme().primary } else { theme().border })
+        .bg(move || if selected() { theme().primary } else { theme().card })
+        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
+        .child(
+            text(label)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if selected() {
+                        theme().primary_foreground
+                    } else {
+                        theme().foreground
+                    }
+                }),
+        )
+}
+
 /// A link styled as a button, opening another site.
 pub fn external_button(label: &'static str, href: &'static str, primary: bool) -> impl IntoElement {
     link()

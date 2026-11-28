@@ -46,25 +46,38 @@ fn unsupported_fork_message(session_id: &str) -> String {
     )
 }
 
-fn push_cwd_and_resume(
-    args: &mut Vec<String>,
-    cwd_flag: &str,
-    cwd: &Path,
-    exe: &Path,
-    session_id: &str,
-    separator: bool,
-) {
-    args.push(cwd_flag.to_string());
-    args.push(cwd.to_string_lossy().into_owned());
-    if separator {
-        args.push("--".to_string());
-    }
-    args.push(exe.to_string_lossy().into_owned());
-    args.push("--resume".to_string());
-    args.push(session_id.to_string());
+struct ResumeCommand<'a> {
+    exe: &'a Path,
+    session_id: &'a str,
+    cwd: &'a Path,
 }
 
-fn tmux_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> ForkLaunchPlan {
+impl ResumeCommand<'_> {
+    fn launch_plan(
+        &self,
+        program: &str,
+        mut args: Vec<String>,
+        cwd_flag: &str,
+        separator: bool,
+        label: &'static str,
+    ) -> ForkLaunchPlan {
+        args.push(cwd_flag.to_string());
+        args.push(self.cwd.to_string_lossy().into_owned());
+        if separator {
+            args.push("--".to_string());
+        }
+        args.push(self.exe.to_string_lossy().into_owned());
+        args.push("--resume".to_string());
+        args.push(self.session_id.to_string());
+        ForkLaunchPlan {
+            program: program.to_string(),
+            args,
+            label,
+        }
+    }
+}
+
+fn tmux_plan(target: ForkTarget, resume: &ResumeCommand<'_>) -> ForkLaunchPlan {
     let (subcmd, split_flag, label) = match target {
         ForkTarget::Pane => ("split-window", Some("-h"), "tmux pane"),
         ForkTarget::HSplit => ("split-window", Some("-h"), "tmux hsplit"),
@@ -74,15 +87,10 @@ fn tmux_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> Fo
     };
     let mut args = vec![subcmd.to_string()];
     args.extend(split_flag.map(str::to_string));
-    push_cwd_and_resume(&mut args, "-c", cwd, exe, session_id, true);
-    ForkLaunchPlan {
-        program: "tmux".to_string(),
-        args,
-        label,
-    }
+    resume.launch_plan("tmux", args, "-c", true, label)
 }
 
-fn zellij_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> ForkLaunchPlan {
+fn zellij_plan(target: ForkTarget, resume: &ResumeCommand<'_>) -> ForkLaunchPlan {
     let (action, direction, label) = match target {
         ForkTarget::Pane => ("new-pane", None, "Zellij pane"),
         ForkTarget::HSplit => ("new-pane", Some("right"), "Zellij hsplit"),
@@ -95,15 +103,10 @@ fn zellij_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> 
         args.push("--direction".to_string());
         args.push(dir.to_string());
     }
-    push_cwd_and_resume(&mut args, "--cwd", cwd, exe, session_id, true);
-    ForkLaunchPlan {
-        program: "zellij".to_string(),
-        args,
-        label,
-    }
+    resume.launch_plan("zellij", args, "--cwd", true, label)
 }
 
-fn wezterm_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> ForkLaunchPlan {
+fn wezterm_plan(target: ForkTarget, resume: &ResumeCommand<'_>) -> ForkLaunchPlan {
     let (subcmd, dir_flag, label) = match target {
         ForkTarget::Pane => ("split-pane", None, "WezTerm pane"),
         ForkTarget::HSplit => ("split-pane", Some("--right"), "WezTerm hsplit"),
@@ -113,26 +116,16 @@ fn wezterm_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) ->
     };
     let mut args = vec!["cli".to_string(), subcmd.to_string()];
     args.extend(dir_flag.map(str::to_string));
-    push_cwd_and_resume(&mut args, "--cwd", cwd, exe, session_id, true);
-    ForkLaunchPlan {
-        program: "wezterm".to_string(),
-        args,
-        label,
-    }
+    resume.launch_plan("wezterm", args, "--cwd", true, label)
 }
 
-fn kitty_plan(target: ForkTarget, exe: &Path, session_id: &str, cwd: &Path) -> ForkLaunchPlan {
+fn kitty_plan(target: ForkTarget, resume: &ResumeCommand<'_>) -> ForkLaunchPlan {
     let (launch_type, label) = match target {
         ForkTarget::Window | ForkTarget::Tab => ("--type=tab", "Kitty tab"),
         ForkTarget::Pane | ForkTarget::HSplit | ForkTarget::VSplit => ("--type=window", "Kitty pane"),
     };
-    let mut args = vec!["@".to_string(), "launch".to_string(), launch_type.to_string()];
-    push_cwd_and_resume(&mut args, "--cwd", cwd, exe, session_id, false);
-    ForkLaunchPlan {
-        program: "kitten".to_string(),
-        args,
-        label,
-    }
+    let args = vec!["@".to_string(), "launch".to_string(), launch_type.to_string()];
+    resume.launch_plan("kitten", args, "--cwd", false, label)
 }
 
 fn shell_quote(raw: &str) -> String {
@@ -207,17 +200,18 @@ pub fn build_fork_launch_plan(
     cwd: &Path,
     env: &MuxEnv,
 ) -> Result<ForkLaunchPlan, String> {
+    let resume = ResumeCommand { exe, session_id, cwd };
     if env.tmux.is_some() {
-        return Ok(tmux_plan(target, exe, session_id, cwd));
+        return Ok(tmux_plan(target, &resume));
     }
     if env.zellij.is_some() {
-        return Ok(zellij_plan(target, exe, session_id, cwd));
+        return Ok(zellij_plan(target, &resume));
     }
     if env.wezterm_pane.is_some() || env.term_program.as_deref() == Some("WezTerm") {
-        return Ok(wezterm_plan(target, exe, session_id, cwd));
+        return Ok(wezterm_plan(target, &resume));
     }
     if env.kitty_window_id.is_some() || env.term_program.as_deref() == Some("kitty") {
-        return Ok(kitty_plan(target, exe, session_id, cwd));
+        return Ok(kitty_plan(target, &resume));
     }
     if env.is_macos {
         return macos_plan(target, exe, session_id, cwd, env);
@@ -268,6 +262,7 @@ pub fn fork_status_message(session_id: &str, target: Option<ForkTarget>, fallbac
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     const CWD: &str = "/tmp/my workspace";
 
@@ -284,77 +279,76 @@ mod tests {
             .collect()
     }
 
-    #[test]
-    fn tmux_launch_plans_cover_all_targets() {
-        let env = MuxEnv {
+    fn tmux_env() -> MuxEnv {
+        MuxEnv {
             tmux: Some("/tmp/tmux-1000/default,123,0".into()),
             wezterm_pane: Some("1".into()),
             ..MuxEnv::default()
-        };
-
-        let pane = launch_plan(ForkTarget::Pane, "s1", &env).unwrap();
-        assert_eq!(pane.program, "tmux");
-        assert_eq!(pane.args, resume_argv(&["split-window", "-h", "-c", CWD], "s1"));
-
-        let hsplit = launch_plan(ForkTarget::HSplit, "s1", &env).unwrap();
-        assert_eq!(hsplit.args[0..2], ["split-window", "-h"]);
-
-        let vsplit = launch_plan(ForkTarget::VSplit, "s1", &env).unwrap();
-        assert_eq!(vsplit.args[0..2], ["split-window", "-v"]);
-
-        let window = launch_plan(ForkTarget::Window, "s1", &env).unwrap();
-        assert_eq!(window.args, resume_argv(&["new-window", "-c", CWD], "s1"));
-
-        let tab = launch_plan(ForkTarget::Tab, "s1", &env).unwrap();
-        assert_eq!(tab.args[0], "new-window");
+        }
     }
 
-    #[test]
-    fn zellij_launch_plans_cover_all_targets() {
-        let env = MuxEnv {
+    fn zellij_env() -> MuxEnv {
+        MuxEnv {
             zellij: Some("0".into()),
             ..MuxEnv::default()
-        };
-
-        let pane = launch_plan(ForkTarget::Pane, "s2", &env).unwrap();
-        assert_eq!(pane.program, "zellij");
-        assert_eq!(pane.args, resume_argv(&["action", "new-pane", "--cwd", CWD], "s2"));
-
-        let hsplit = launch_plan(ForkTarget::HSplit, "s2", &env).unwrap();
-        assert_eq!(
-            hsplit.args,
-            resume_argv(&["action", "new-pane", "--direction", "right", "--cwd", CWD], "s2")
-        );
-
-        let vsplit = launch_plan(ForkTarget::VSplit, "s2", &env).unwrap();
-        assert_eq!(vsplit.args[0..4], ["action", "new-pane", "--direction", "down"]);
-
-        let tab = launch_plan(ForkTarget::Tab, "s2", &env).unwrap();
-        assert_eq!(tab.args, resume_argv(&["action", "new-tab", "--cwd", CWD], "s2"));
+        }
     }
 
-    #[test]
-    fn wezterm_launch_plans_work_via_pane_or_term_program() {
-        let env = MuxEnv {
+    fn wezterm_pane_env() -> MuxEnv {
+        MuxEnv {
             wezterm_pane: Some("42".into()),
             ..MuxEnv::default()
-        };
-        let pane = launch_plan(ForkTarget::Pane, "s3", &env).unwrap();
-        assert_eq!(pane.program, "wezterm");
-        assert_eq!(pane.args, resume_argv(&["cli", "split-pane", "--cwd", CWD], "s3"));
+        }
+    }
 
-        let hsplit = launch_plan(ForkTarget::HSplit, "s3", &env).unwrap();
-        assert_eq!(hsplit.args[0..3], ["cli", "split-pane", "--right"]);
-
-        let vsplit = launch_plan(ForkTarget::VSplit, "s3", &env).unwrap();
-        assert_eq!(vsplit.args[0..3], ["cli", "split-pane", "--bottom"]);
-
-        let env_term = MuxEnv {
+    fn wezterm_term_env() -> MuxEnv {
+        MuxEnv {
             term_program: Some("WezTerm".into()),
             ..MuxEnv::default()
-        };
-        let tab = launch_plan(ForkTarget::Tab, "s3", &env_term).unwrap();
-        assert_eq!(tab.args, resume_argv(&["cli", "spawn", "--cwd", CWD], "s3"));
+        }
+    }
+
+    #[test_case(tmux_env(), ForkTarget::Pane, "tmux", &["split-window", "-h", "-c", CWD]; "tmux pane")]
+    #[test_case(tmux_env(), ForkTarget::HSplit, "tmux", &["split-window", "-h", "-c", CWD]; "tmux hsplit")]
+    #[test_case(tmux_env(), ForkTarget::VSplit, "tmux", &["split-window", "-v", "-c", CWD]; "tmux vsplit")]
+    #[test_case(tmux_env(), ForkTarget::Window, "tmux", &["new-window", "-c", CWD]; "tmux window")]
+    #[test_case(tmux_env(), ForkTarget::Tab, "tmux", &["new-window", "-c", CWD]; "tmux tab")]
+    #[test_case(zellij_env(), ForkTarget::Pane, "zellij", &["action", "new-pane", "--cwd", CWD]; "zellij pane")]
+    #[test_case(
+        zellij_env(),
+        ForkTarget::HSplit,
+        "zellij",
+        &["action", "new-pane", "--direction", "right", "--cwd", CWD];
+        "zellij hsplit"
+    )]
+    #[test_case(
+        zellij_env(),
+        ForkTarget::VSplit,
+        "zellij",
+        &["action", "new-pane", "--direction", "down", "--cwd", CWD];
+        "zellij vsplit"
+    )]
+    #[test_case(zellij_env(), ForkTarget::Tab, "zellij", &["action", "new-tab", "--cwd", CWD]; "zellij tab")]
+    #[test_case(wezterm_pane_env(), ForkTarget::Pane, "wezterm", &["cli", "split-pane", "--cwd", CWD]; "wezterm pane")]
+    #[test_case(
+        wezterm_pane_env(),
+        ForkTarget::HSplit,
+        "wezterm",
+        &["cli", "split-pane", "--right", "--cwd", CWD];
+        "wezterm hsplit"
+    )]
+    #[test_case(
+        wezterm_pane_env(),
+        ForkTarget::VSplit,
+        "wezterm",
+        &["cli", "split-pane", "--bottom", "--cwd", CWD];
+        "wezterm vsplit"
+    )]
+    #[test_case(wezterm_term_env(), ForkTarget::Tab, "wezterm", &["cli", "spawn", "--cwd", CWD]; "wezterm tab via term program")]
+    fn multiplexer_launch_plan_resumes_the_session(env: MuxEnv, target: ForkTarget, program: &str, prefix: &[&str]) {
+        let plan = launch_plan(target, "s1", &env).unwrap();
+        assert_eq!(plan.program, program);
+        assert_eq!(plan.args, resume_argv(prefix, "s1"));
     }
 
     #[test]
@@ -387,44 +381,54 @@ mod tests {
         assert_eq!(pane.args[0..3], ["@", "launch", "--type=window"]);
     }
 
-    #[test]
-    fn macos_iterm_and_terminal_launch_plans_use_osascript() {
-        let iterm = MuxEnv {
+    fn macos_terminal_env(term_program: &str) -> MuxEnv {
+        MuxEnv {
             is_macos: true,
-            term_program: Some("iTerm.app".into()),
+            term_program: Some(term_program.into()),
             ..MuxEnv::default()
-        };
-        let plan = launch_plan(ForkTarget::Tab, "s5", &iterm).unwrap();
-        assert_eq!(plan.program, "osascript");
-        assert_eq!(plan.args[0], "-e");
-        assert!(plan.args[1].contains("create tab with default profile command"));
-        assert!(plan.args[1].contains("'/usr/local/bin/rho' --resume 's5'"));
-
-        let term = MuxEnv {
-            is_macos: true,
-            term_program: Some("Apple_Terminal".into()),
-            ..MuxEnv::default()
-        };
-        let term_plan = launch_plan(ForkTarget::Window, "s5", &term).unwrap();
-        assert_eq!(term_plan.program, "osascript");
-        assert!(term_plan.args[1].contains("tell application \"Terminal\" to do script"));
+        }
     }
 
-    #[test]
-    fn unsupported_and_ghostty_envs_return_actionable_errors_with_resume_hint() {
-        let plain = MuxEnv::default();
-        let err = launch_plan(ForkTarget::Pane, "sess-99", &plain).unwrap_err();
-        assert!(err.contains("tmux"));
-        assert!(err.contains("Zellij"));
-        assert!(err.contains("rho --resume sess-99"));
-
-        let ghostty = MuxEnv {
+    fn ghostty_env() -> MuxEnv {
+        MuxEnv {
             is_macos: true,
             ghostty_resources_dir: Some("/Applications/Ghostty.app/Contents/Resources".into()),
             ..MuxEnv::default()
-        };
-        let ghostty_err = launch_plan(ForkTarget::Tab, "sess-100", &ghostty).unwrap_err();
-        assert!(ghostty_err.contains("Ghostty"));
-        assert!(ghostty_err.contains("rho --resume sess-100"));
+        }
+    }
+
+    #[test_case(
+        "iTerm.app",
+        ForkTarget::Tab,
+        &["create tab with default profile command", "'/usr/local/bin/rho' --resume 's5'"];
+        "iterm tab"
+    )]
+    #[test_case("Apple_Terminal", ForkTarget::Window, &["tell application \"Terminal\" to do script"]; "terminal window")]
+    fn macos_iterm_and_terminal_launch_plans_use_osascript(
+        term_program: &str,
+        target: ForkTarget,
+        script_parts: &[&str],
+    ) {
+        let plan = launch_plan(target, "s5", &macos_terminal_env(term_program)).unwrap();
+        assert_eq!(plan.program, "osascript");
+        assert_eq!(plan.args[0], "-e");
+        for part in script_parts {
+            assert!(plan.args[1].contains(part), "{part}");
+        }
+    }
+
+    #[test_case(MuxEnv::default(), ForkTarget::Pane, "sess-99", &["tmux", "Zellij"]; "unsupported")]
+    #[test_case(ghostty_env(), ForkTarget::Tab, "sess-100", &["Ghostty"]; "ghostty")]
+    fn unsupported_and_ghostty_envs_return_actionable_errors_with_resume_hint(
+        env: MuxEnv,
+        target: ForkTarget,
+        session_id: &str,
+        hints: &[&str],
+    ) {
+        let err = launch_plan(target, session_id, &env).unwrap_err();
+        for hint in hints {
+            assert!(err.contains(hint), "{hint}");
+        }
+        assert!(err.contains(&format!("rho --resume {session_id}")));
     }
 }

@@ -4,6 +4,23 @@ pub(crate) fn temp_dir(name: &str) -> TestDir {
     TestDir::with_prefix(name)
 }
 
+pub(crate) fn tool_then_text_model(
+    tool: &str,
+    arguments: serde_json::Value,
+    final_text: &str,
+) -> std::sync::Arc<rho_engine::provider::adapter::MockAdapter> {
+    use rho_engine::provider::adapter::{MockAdapter, ModelStreamEvent};
+    use rho_harness_core::model::{ToolCall, ToolFunction};
+
+    let model = std::sync::Arc::new(MockAdapter::default());
+    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
+        "call_1",
+        ToolFunction::new(tool, arguments),
+    )))]);
+    model.add_turn(vec![Ok(ModelStreamEvent::Text(final_text.to_string()))]);
+    model
+}
+
 pub(crate) fn write_script(path: &std::path::Path, contents: &str) {
     std::fs::write(path, contents).unwrap();
     #[cfg(unix)]

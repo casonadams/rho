@@ -1,7 +1,7 @@
 //! Redraw tests: resize rerendering and modal dismissal transitions.
 
 mod resize {
-    use super::super::fake::{Operation, controller, controller_with_size};
+    use super::super::fake::{Operation, controller, controller_with_size, wrote};
     use crate::ui::interactive::ToolStartRequest;
     use crate::ui::interactive::controller::ansi::{CLEAR_SCREEN, CLEAR_SCREEN_AND_SCROLLBACK};
 
@@ -40,11 +40,7 @@ mod resize {
 
         assert!(controller.refresh_size().unwrap());
 
-        let ops = operations.borrow();
-        assert!(
-            ops.iter()
-                .any(|op| matches!(op, Operation::Write(text) if text.contains("working")))
-        );
+        assert!(wrote(&operations.borrow(), "working"));
     }
 
     #[test]
@@ -58,10 +54,8 @@ mod resize {
         assert!(controller.refresh_size().unwrap());
         assert_eq!(controller.width(), 40);
 
-        let ops = operations.borrow();
         assert!(
-            ops.iter()
-                .any(|op| matches!(op, Operation::Write(text) if text.contains("in-flight streaming chunk"))),
+            wrote(&operations.borrow(), "in-flight streaming chunk"),
             "streamed output must be replayed on resize"
         );
     }
@@ -75,11 +69,7 @@ mod resize {
 
         let operations = operations.borrow();
         assert!(operations.contains(&Operation::Clear));
-        assert!(
-            operations
-                .iter()
-                .any(|op| matches!(op, Operation::Write(text) if text.contains("────────")))
-        );
+        assert!(wrote(&operations, "────────"));
         assert!(operations.ends_with(&[Operation::Write("\x1b[?2026l".into()), Operation::Flush,]));
     }
 
@@ -103,13 +93,9 @@ mod resize {
         assert!(controller.refresh_size().unwrap());
         assert_eq!((controller.terminal_height(), controller.terminal_width()), (12, 60));
         let ops = operations.borrow();
+        assert!(ops.contains(&Operation::Write(CLEAR_SCREEN.into())));
         assert!(
-            ops.iter()
-                .any(|op| matches!(op, Operation::Write(text) if text == CLEAR_SCREEN))
-        );
-        assert!(
-            !ops.iter()
-                .any(|op| matches!(op, Operation::Write(text) if text == CLEAR_SCREEN_AND_SCROLLBACK)),
+            !ops.contains(&Operation::Write(CLEAR_SCREEN_AND_SCROLLBACK.into())),
             "a height-only resize keeps the scrollback instead of replaying the transcript"
         );
         assert!(ops.ends_with(&[Operation::Write("\x1b[?2026l".into()), Operation::Flush,]));
@@ -127,10 +113,10 @@ mod resize {
         assert_eq!(controller.terminal_width(), 40);
         assert_eq!(controller.terminal_height(), 15);
 
-        let ops = operations.borrow();
         assert!(
-            ops.iter()
-                .any(|op| matches!(op, Operation::Write(text) if text == CLEAR_SCREEN_AND_SCROLLBACK))
+            operations
+                .borrow()
+                .contains(&Operation::Write(CLEAR_SCREEN_AND_SCROLLBACK.into()))
         );
     }
 }
@@ -175,6 +161,30 @@ mod transition {
         (controller, operations, height, cursor_row)
     }
 
+    struct Dismissal {
+        modal_height: usize,
+        clears: usize,
+        max_row: isize,
+    }
+
+    fn dismiss_modal_with_cursor_synchronized(modal: ModalState) -> Dismissal {
+        let (mut controller, operations, modal_height, modal_cursor_row) = setup_transition_controller(modal);
+
+        controller.state_mut().pop_modal();
+        controller.redraw().unwrap();
+
+        let editor_layout = controller.current_layout();
+        let ops = operations.borrow();
+        let (max_row, cursor_row, last_col) = track_cursor_ops(&ops, modal_cursor_row);
+        assert_eq!(cursor_row, editor_layout.cursor_row() as isize);
+        assert_eq!(last_col, editor_layout.cursor.column);
+        Dismissal {
+            modal_height,
+            clears: ops.iter().filter(|op| **op == Operation::Clear).count(),
+            max_row,
+        }
+    }
+
     #[test]
     fn modal_dismissal_to_editor_clears_excess_lines_and_synchronizes_cursor() {
         let body = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
@@ -183,36 +193,19 @@ mod transition {
             &body,
             vec![ModalOption::from("Allow"), ModalOption::from("Deny")],
         );
-        let (mut controller, operations, modal_height, modal_cursor_row) = setup_transition_controller(modal);
 
-        controller.state_mut().pop_modal();
-        controller.redraw().unwrap();
+        let dismissal = dismiss_modal_with_cursor_synchronized(modal);
 
-        let editor_layout = controller.current_layout();
-        let ops = operations.borrow();
-        assert!(ops.iter().filter(|op| **op == Operation::Clear).count() >= modal_height);
-        let (max_row, cursor_row, last_col) = track_cursor_ops(&ops, modal_cursor_row);
-
-        assert!(max_row < 15);
-        assert_eq!(cursor_row, editor_layout.cursor_row() as isize);
-        assert_eq!(last_col, editor_layout.cursor.column);
+        assert!(dismissal.clears >= dismissal.modal_height);
+        assert!(dismissal.max_row < 15);
     }
 
     #[test]
     fn searchable_modal_dismissal_synchronizes_cursor() {
         let body = (1..=20).map(|i| format!("desc {i}")).collect::<Vec<_>>().join("\n");
         let modal = ModalState::new("Select", &body, vec![ModalOption::from("Item A")]).with_search(true);
-        let (mut controller, operations, _height, modal_cursor_row) = setup_transition_controller(modal);
 
-        controller.state_mut().pop_modal();
-        controller.redraw().unwrap();
-
-        let editor_layout = controller.current_layout();
-        let ops = operations.borrow();
-        let (_, cursor_row, last_col) = track_cursor_ops(&ops, modal_cursor_row);
-
-        assert_eq!(cursor_row, editor_layout.cursor_row() as isize);
-        assert_eq!(last_col, editor_layout.cursor.column);
+        dismiss_modal_with_cursor_synchronized(modal);
     }
 
     fn sample_perm_options() -> Vec<ModalOption> {

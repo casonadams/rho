@@ -60,8 +60,7 @@ fn layer_files_are_optional_but_must_hold_an_object() {
 }
 
 fn write_layer(path: &Path, json: Value) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, json.to_string()).unwrap();
+    crate::test_support::write_file(path, &json.to_string());
 }
 
 #[test]

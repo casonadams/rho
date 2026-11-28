@@ -1,4 +1,4 @@
-use super::instructions::{CANDIDATE_FILES, rules_files};
+use super::instructions::{candidate_files, instruction_dirs};
 use super::{ProjectContext, find_repo_root, transclusion};
 use crate::paths::canonical_or_self;
 use std::path::{Path, PathBuf};
@@ -66,9 +66,9 @@ fn walk_path_instructions(ctx: &mut ProjectContext, walk_root: &Path, canonical_
     let mut curr = walk_root.to_path_buf();
     for component in rel.components() {
         curr.push(component);
-        load_candidate_instructions(&curr.join(".agents"), ctx);
-        load_candidate_instructions(&curr.join(".claude"), ctx);
-        load_candidate_instructions(&curr, ctx);
+        for instruction_dir in instruction_dirs(&curr) {
+            load_candidate_instructions(&instruction_dir, ctx);
+        }
     }
 }
 
@@ -145,14 +145,7 @@ fn try_load_candidate(file_path: &Path, dir: &Path, ctx: &mut ProjectContext) ->
 }
 
 fn load_candidate_instructions(dir: &Path, ctx: &mut ProjectContext) {
-    if !dir.is_dir() {
-        return;
-    }
-    let candidates = CANDIDATE_FILES
-        .iter()
-        .map(|name| dir.join(name))
-        .chain(rules_files(dir));
-    for file_path in candidates {
+    for file_path in candidate_files(dir) {
         if ctx.dynamic_instructions_count >= MAX_DYNAMIC_INSTRUCTION_FILES
             || ctx.dynamic_instructions_bytes >= MAX_DYNAMIC_INSTRUCTION_BYTES
             || !try_load_candidate(&file_path, dir, ctx)
@@ -166,6 +159,7 @@ fn load_candidate_instructions(dir: &Path, ctx: &mut ProjectContext) {
 mod tests {
     use super::*;
     use crate::engine::context::discover_ancestry_instructions;
+    use crate::engine::context::instructions::CANDIDATE_FILES;
     use std::path::Path;
 
     #[test]

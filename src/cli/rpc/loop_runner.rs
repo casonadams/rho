@@ -16,28 +16,16 @@ async fn handle_turn_control_cmd<W: tokio::io::AsyncWrite + Unpin>(
     ctx: &mut RpcDaemonContext<'_, W>,
 ) -> Result<bool> {
     match cmd {
-        RpcCommand::Prompt { message, .. } => {
-            handle_prompt_cmd(message.clone(), req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::Steer { message } => {
-            handle_steer_command(message.clone(), req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::Abort => {
-            handle_abort_cmd(req_id, ctx).await?;
-            Ok(true)
-        }
+        RpcCommand::Prompt { message, .. } => handle_prompt_cmd(message.clone(), req_id, ctx).await?,
+        RpcCommand::Steer { message } => handle_steer_command(message.clone(), req_id, ctx).await?,
+        RpcCommand::Abort => handle_abort_cmd(req_id, ctx).await?,
         RpcCommand::ToolResponse { approval_id, decision } => {
             handle_tool_response_cmd(approval_id.clone(), decision.clone(), req_id, ctx).await?;
-            Ok(true)
         }
-        RpcCommand::GetState => {
-            handle_state_command(req_id, ctx).await?;
-            Ok(true)
-        }
-        _ => Ok(false),
+        RpcCommand::GetState => handle_state_command(req_id, ctx).await?,
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
 async fn handle_exit_cmd<W: tokio::io::AsyncWrite + Unpin>(

@@ -250,22 +250,24 @@ mod tests {
         assert_eq!(pin.fit(4, 20), Fit::Pad(14));
     }
 
-    #[test]
-    fn output_that_fills_the_screen_leaves_no_pad_and_scrolls() {
+    fn pin_after_lines(count: usize) -> BottomPin {
         let mut pin = BottomPin::new(40);
-        for n in 0..30 {
+        for n in 0..count {
             pin.print(&format!("line {n}\r\n"));
         }
+        pin
+    }
+
+    #[test]
+    fn output_that_fills_the_screen_leaves_no_pad_and_scrolls() {
+        let mut pin = pin_after_lines(30);
         assert_eq!(pin.fit(4, 20), Fit::Pad(0));
         assert_eq!(pin.fit(10, 20), Fit::Pad(0));
     }
 
     #[test]
     fn a_region_shrinking_over_scrolled_output_asks_for_a_repaint_that_brings_rows_back() {
-        let mut pin = BottomPin::new(40);
-        for n in 0..30 {
-            pin.print(&format!("line {n}\r\n"));
-        }
+        let mut pin = pin_after_lines(30);
         assert_eq!(pin.fit(10, 20), Fit::Pad(0));
         assert_eq!(pin.fit(4, 20), Fit::Repaint);
         let rows = pin.repaint_rows(4, 20);
@@ -287,8 +289,7 @@ mod tests {
 
     #[test]
     fn clearing_the_screen_forgets_the_printed_rows() {
-        let mut pin = BottomPin::new(40);
-        pin.print(&"x\r\n".repeat(30));
+        let mut pin = pin_after_lines(30);
         assert_eq!(pin.fit(10, 20), Fit::Pad(0));
         pin.clear(40);
         pin.print("a\r\n");

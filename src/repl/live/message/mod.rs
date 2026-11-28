@@ -7,7 +7,7 @@ pub(crate) mod types;
 
 pub(crate) use commands::open_selector_modal;
 pub(super) use prompt::resolve_effective_prompt;
-pub(crate) use session_ops::finish_branch_switch;
+pub(crate) use session_ops::{finish_branch_switch, resume_into_transcript};
 #[cfg(test)]
 pub(crate) use session_ops::{handle_session_diagnostics, handle_switch_branch};
 pub(super) use types::LiveCommandContext;

@@ -1,4 +1,4 @@
-use super::{SessionEventKind, SessionManager, temp_dir};
+use super::{SessionEventKind, SessionManager, new_session_async, reopened_session_name, temp_dir};
 use crate::error::Result;
 use crate::session::format::inject_write_hook;
 use serde_json::json;
@@ -28,8 +28,7 @@ where
 #[tokio::test]
 async fn aborting_an_audit_append_mid_write_keeps_later_appends_loadable() {
     let dir = temp_dir();
-    let manager = SessionManager::new_async(&dir, None).await.unwrap();
-    let session_id = manager.session_id.clone();
+    let (manager, session_id) = new_session_async(&dir).await;
     let path = manager.file_path.clone();
 
     abort_caller_mid_write(&manager, |m| async move {
@@ -50,16 +49,14 @@ async fn aborting_an_audit_append_mid_write_keeps_later_appends_loadable() {
 #[tokio::test]
 async fn aborting_a_durable_append_mid_write_keeps_later_appends_loadable() {
     let dir = temp_dir();
-    let manager = SessionManager::new_async(&dir, None).await.unwrap();
-    let session_id = manager.session_id.clone();
+    let (manager, session_id) = new_session_async(&dir).await;
 
     abort_caller_mid_write(&manager, |m| async move { m.set_session_name("First").await }).await;
     manager.set_session_name("Second").await.unwrap();
     drop(manager);
 
-    let reloaded = SessionManager::new_async(&dir, Some(&session_id)).await.unwrap();
     assert_eq!(
-        reloaded.load_tree().await.unwrap().session_name.as_deref(),
+        reopened_session_name(&dir, &session_id).await.as_deref(),
         Some("Second")
     );
 }
@@ -86,8 +83,7 @@ async fn failed_write_is_removed_from_the_file_and_leaves_memory_unchanged() {
 #[tokio::test]
 async fn failed_write_after_bytes_reached_disk_keeps_memory_matching_the_file() {
     let dir = temp_dir();
-    let manager = SessionManager::new_async(&dir, None).await.unwrap();
-    let session_id = manager.session_id.clone();
+    let (manager, session_id) = new_session_async(&dir).await;
     let path = manager.file_path.clone();
 
     inject_write_hook(&path, || Err(std::io::Error::other("injected fsync failure")));
@@ -96,7 +92,6 @@ async fn failed_write_after_bytes_reached_disk_keeps_memory_matching_the_file() 
     let in_memory = manager.load_tree().await.unwrap().session_name;
     drop(manager);
 
-    let reloaded = SessionManager::new_async(&dir, Some(&session_id)).await.unwrap();
-    assert_eq!(reloaded.load_tree().await.unwrap().session_name, in_memory);
+    assert_eq!(reopened_session_name(&dir, &session_id).await, in_memory);
     assert_eq!(in_memory.as_deref(), Some("Kept"));
 }

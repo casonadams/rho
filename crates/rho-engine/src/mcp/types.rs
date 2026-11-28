@@ -90,19 +90,20 @@ impl std::error::Error for JsonRpcError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
-    #[test]
-    fn test_jsonrpc_request_serialization() {
-        let req = JsonRpcRequest::new(1, "tools/list", None);
-        let serialized = serde_json::to_string(&req).unwrap();
-        assert_eq!(serialized, r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#);
-    }
-
-    #[test]
-    fn test_jsonrpc_notification_serialization() {
-        let notif = JsonRpcNotification::new("notifications/initialized", None);
-        let serialized = serde_json::to_string(&notif).unwrap();
-        assert_eq!(serialized, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#);
+    #[test_case(
+        serde_json::to_string(&JsonRpcRequest::new(1, "tools/list", None)).unwrap(),
+        r#"{"jsonrpc":"2.0","id":1,"method":"tools/list"}"#;
+        "request"
+    )]
+    #[test_case(
+        serde_json::to_string(&JsonRpcNotification::new("notifications/initialized", None)).unwrap(),
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
+        "notification"
+    )]
+    fn test_jsonrpc_serialization_omits_absent_params(serialized: String, expected: &str) {
+        assert_eq!(serialized, expected);
     }
 
     #[test]

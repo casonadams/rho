@@ -325,12 +325,9 @@ impl SseStreamParser for GoogleSseParser {
     }
 
     fn finish(&mut self) -> SseEvents {
-        if self.failed || self.finish_seen {
-            return Vec::new();
-        }
-        vec![Err(AppError::Network(
-            "Google stream closed before a finishReason".to_string(),
-        ))]
+        crate::provider::sse::closed_before_terminal(self.failed || self.finish_seen, || {
+            "Google stream closed before a finishReason".to_string()
+        })
     }
 }
 

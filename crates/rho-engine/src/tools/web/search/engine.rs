@@ -242,10 +242,7 @@ mod tests {
             &["duckduckgo".to_string(), "brave".to_string(), "yahoo".to_string()],
         )
         .unwrap();
-        assert_eq!(
-            chain,
-            vec![EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo,]
-        );
+        assert_eq!(chain, ALL_ENGINES);
 
         let exa_chain = resolve_engine_chain("exa", &["brave".to_string(), "exa".to_string()]).unwrap();
         assert_eq!(exa_chain, vec![EngineKind::Exa, EngineKind::Brave]);
@@ -253,94 +250,68 @@ mod tests {
 
     #[test]
     fn test_default_engine_chain() {
-        assert_eq!(
-            default_engine_chain(),
-            vec![EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo,]
-        );
+        assert_eq!(default_engine_chain(), ALL_ENGINES);
+    }
+
+    const ALL_ENGINES: [EngineKind; 3] = [EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo];
+
+    fn titled(title: &str) -> Vec<SearchResult> {
+        vec![SearchResult::new(title, "Content", "https://example.com/result")]
+    }
+
+    async fn search_recording(
+        engines: &[EngineKind],
+        respond: fn(EngineKind) -> Result<Vec<SearchResult>, AppError>,
+    ) -> (MultiEngineOutcome, Vec<EngineKind>) {
+        let called = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorder = called.clone();
+        let outcome = search_multi_engine_impl(engines, 5, move |engine| {
+            recorder.lock().unwrap().push(engine);
+            std::future::ready(respond(engine))
+        })
+        .await;
+        let called = called.lock().unwrap().clone();
+        (outcome, called)
+    }
+
+    fn result_titles(outcome: &MultiEngineOutcome) -> Vec<&str> {
+        outcome.results.iter().map(|result| result.title.as_str()).collect()
     }
 
     #[tokio::test]
     async fn test_search_multi_engine_first_engine_succeeds_without_fallback() {
-        let called = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let called_clone = called.clone();
-        let engines = [EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo];
-
-        let outcome = search_multi_engine_impl(&engines, 5, move |engine| {
-            let called = called_clone.clone();
-            async move {
-                called.lock().unwrap().push(engine);
-                Ok(match engine {
-                    EngineKind::Brave => vec![SearchResult::new(
-                        "Brave Result",
-                        "Content",
-                        "https://example.com/brave",
-                    )],
-                    _ => vec![SearchResult::new(
-                        "Other Result",
-                        "Content",
-                        "https://example.com/other",
-                    )],
-                })
-            }
+        let (outcome, called) = search_recording(&ALL_ENGINES, |engine| match engine {
+            EngineKind::Brave => Ok(titled("Brave Result")),
+            _ => Ok(titled("Other Result")),
         })
         .await;
 
-        assert_eq!(outcome.results.len(), 1);
-        assert_eq!(outcome.results[0].title, "Brave Result");
+        assert_eq!(result_titles(&outcome), ["Brave Result"]);
         assert!(outcome.last_error.is_none());
-        assert_eq!(*called.lock().unwrap(), vec![EngineKind::Brave]);
+        assert_eq!(called, vec![EngineKind::Brave]);
     }
 
     #[tokio::test]
     async fn test_search_multi_engine_fallback_on_error_then_empty_then_success() {
-        let called = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let called_clone = called.clone();
-        let engines = [EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo];
-
-        let outcome = search_multi_engine_impl(&engines, 5, move |engine| {
-            let called = called_clone.clone();
-            async move {
-                called.lock().unwrap().push(engine);
-                match engine {
-                    EngineKind::Brave => Err(AppError::Tool("timeout".to_string())),
-                    EngineKind::DuckDuckGoLite => Ok(Vec::new()),
-                    _ => Ok(vec![SearchResult::new(
-                        "Yahoo Result",
-                        "Content",
-                        "https://example.com/yahoo",
-                    )]),
-                }
-            }
+        let (outcome, called) = search_recording(&ALL_ENGINES, |engine| match engine {
+            EngineKind::Brave => Err(AppError::Tool("timeout".to_string())),
+            EngineKind::DuckDuckGoLite => Ok(Vec::new()),
+            _ => Ok(titled("Yahoo Result")),
         })
         .await;
 
-        assert_eq!(outcome.results.len(), 1);
-        assert_eq!(outcome.results[0].title, "Yahoo Result");
+        assert_eq!(result_titles(&outcome), ["Yahoo Result"]);
         assert!(outcome.last_error.is_none());
-        assert_eq!(
-            *called.lock().unwrap(),
-            vec![EngineKind::Brave, EngineKind::DuckDuckGoLite, EngineKind::Yahoo]
-        );
+        assert_eq!(called, ALL_ENGINES);
     }
 
     #[tokio::test]
     async fn test_search_multi_engine_single_engine_no_fallback() {
-        let called = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let called_clone = called.clone();
-        let engines = [EngineKind::Brave];
-
-        let outcome = search_multi_engine_impl(&engines, 5, move |engine| {
-            let called = called_clone.clone();
-            async move {
-                called.lock().unwrap().push(engine);
-                Ok(Vec::new())
-            }
-        })
-        .await;
+        let (outcome, called) = search_recording(&[EngineKind::Brave], |_| Ok(Vec::new())).await;
 
         assert!(outcome.results.is_empty());
         assert!(outcome.last_error.is_none());
-        assert_eq!(*called.lock().unwrap(), vec![EngineKind::Brave]);
+        assert_eq!(called, vec![EngineKind::Brave]);
     }
 
     #[tokio::test]

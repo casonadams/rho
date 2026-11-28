@@ -1,5 +1,5 @@
 use super::{find, fixture};
-use crate::test_support::assert_smart_case;
+use crate::test_support::{assert_hidden_respects_gitignore, assert_smart_case};
 use crate::tools::fd::{FdArgs, FdTool};
 
 #[tokio::test]
@@ -79,11 +79,14 @@ async fn gitignore_rules_are_respected_by_default() {
 #[tokio::test]
 async fn hidden_flag_includes_hidden_files_while_respecting_gitignore() {
     let dir = fixture();
-    let ignored = find(&dir, "notes", |args| args.hidden = Some(true)).await;
-    assert_eq!(ignored.content, "No paths found");
-
-    let dotfile = find(&dir, "hidden", |args| args.hidden = Some(true)).await;
-    assert_eq!(dotfile.content, "1 path\n\n./\n  .hidden_file");
+    assert_hidden_respects_gitignore(
+        async |pattern| find(&dir, pattern, |args| args.hidden = Some(true)).await,
+        "notes",
+        "No paths found",
+        "hidden",
+        "1 path\n\n./\n  .hidden_file",
+    )
+    .await;
 }
 
 #[tokio::test]

@@ -33,37 +33,25 @@ static BUILD_INFO: LazyLock<RuntimeBuildInfo> = LazyLock::new(|| {
     }
 });
 
-pub fn format_divider_label(version: &str, git_sha: &str, short_time: Option<&str>) -> String {
-    let mut meta = Vec::new();
-    if !git_sha.is_empty() {
-        meta.push(git_sha);
-    }
-    if let Some(time) = short_time.filter(|t| !t.is_empty()) {
-        meta.push(time);
-    }
+fn with_meta<'a>(head: String, parts: impl IntoIterator<Item = &'a str>, separator: &str) -> String {
+    let meta: Vec<&str> = parts.into_iter().filter(|part| !part.is_empty()).collect();
     if meta.is_empty() {
-        format!("rho {version}")
+        head
     } else {
-        format!("rho {version} ({})", meta.join(" "))
+        format!("{head} ({})", meta.join(separator))
     }
 }
 
+pub fn format_divider_label(version: &str, git_sha: &str, short_time: Option<&str>) -> String {
+    with_meta(format!("rho {version}"), [git_sha, short_time.unwrap_or_default()], " ")
+}
+
 pub fn format_welcome_version(version: &str, git_sha: &str, short_time: Option<&str>, profile: &str) -> String {
-    let mut meta = Vec::new();
-    if !git_sha.is_empty() {
-        meta.push(git_sha);
-    }
-    if let Some(time) = short_time.filter(|t| !t.is_empty()) {
-        meta.push(time);
-    }
-    if !profile.is_empty() {
-        meta.push(profile);
-    }
-    if meta.is_empty() {
-        version.to_string()
-    } else {
-        format!("{version} ({})", meta.join(", "))
-    }
+    with_meta(
+        version.to_string(),
+        [git_sha, short_time.unwrap_or_default(), profile],
+        ", ",
+    )
 }
 
 pub fn format_runtime_summary(
@@ -73,24 +61,17 @@ pub fn format_runtime_summary(
     profile: &str,
     exe_path: Option<&str>,
 ) -> String {
-    let mut meta: Vec<String> = Vec::new();
-    if !git_sha.is_empty() {
-        meta.push(git_sha.to_string());
-    }
-    if let Some(time) = full_time.filter(|t| !t.is_empty()) {
-        meta.push(format!("built {time}"));
-    }
-    if !profile.is_empty() {
-        meta.push(profile.to_string());
-    }
-    if let Some(path) = exe_path.filter(|p| !p.is_empty()) {
-        meta.push(path.to_string());
-    }
-    if meta.is_empty() {
-        format!("rho {version}")
-    } else {
-        format!("rho {version} ({})", meta.join(", "))
-    }
+    let built = full_time.filter(|t| !t.is_empty()).map(|time| format!("built {time}"));
+    with_meta(
+        format!("rho {version}"),
+        [
+            git_sha,
+            built.as_deref().unwrap_or_default(),
+            profile,
+            exe_path.unwrap_or_default(),
+        ],
+        ", ",
+    )
 }
 
 /// Compact label for the top TUI divider, e.g. `rho 0.17.0 (dd39733d0-dirty 15:42)`.

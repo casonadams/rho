@@ -185,8 +185,16 @@ mod tests {
     }
 
     fn init_autocomplete_controller(text: &str, completions: &CompletionSet) -> TerminalController<NullBackend> {
+        init_autocomplete_controller_at(text, text.len(), completions)
+    }
+
+    fn init_autocomplete_controller_at(
+        text: &str,
+        cursor: usize,
+        completions: &CompletionSet,
+    ) -> TerminalController<NullBackend> {
         let mut controller = crate::repl::test_controller();
-        controller.state_mut().editor_mut().set_text(text);
+        controller.state_mut().editor_mut().set_text_with_cursor(text, cursor);
         update_autocomplete_state_generic(&mut controller, completions);
         controller
     }
@@ -196,8 +204,7 @@ mod tests {
         completions: &CompletionSet,
         code: KeyCode,
     ) -> AutocompleteKeyResult {
-        let key = KeyEvent::new(code, KeyModifiers::NONE);
-        handle_autocomplete_key_generic(controller, completions, key)
+        handle_autocomplete_key_generic(controller, completions, key(code))
     }
 
     fn assert_autocomplete_selected(controller: &TerminalController<NullBackend>, expected: &str) {
@@ -267,10 +274,7 @@ mod tests {
     #[test]
     fn test_autocomplete_ignores_key_release_events() {
         let completions = sample_skill_completions(&[("lean", "Lean"), ("spec", "Spec")]);
-        let mut controller = crate::repl::test_controller();
-
-        controller.state_mut().editor_mut().set_text("/skill ");
-        update_autocomplete_state_generic(&mut controller, &completions);
+        let mut controller = init_autocomplete_controller("/skill ", &completions);
         assert_eq!(
             (
                 controller.state().autocomplete.visible,
@@ -293,21 +297,10 @@ mod tests {
     #[test]
     fn test_autocomplete_midprompt_skill_and_range_replacement() {
         let completions = sample_skill_completions(&[("plan", "Plan"), ("spec", "Spec")]);
-        let mut controller = crate::repl::test_controller();
-        controller
-            .state_mut()
-            .editor_mut()
-            .set_text_with_cursor("please run /skill:pl for me", 20);
-        update_autocomplete_state_generic(&mut controller, &completions);
-        assert!(controller.state().autocomplete.visible);
-        assert_eq!(
-            controller.state().autocomplete.selected_item().unwrap().value,
-            "/skill:plan"
-        );
+        let mut controller = init_autocomplete_controller_at("please run /skill:pl for me", 20, &completions);
+        assert_autocomplete_selected(&controller, "/skill:plan");
 
-        let res = press_key(&mut controller, &completions, KeyCode::Tab);
-        assert!(matches!(res, AutocompleteKeyResult::Handled));
-        assert_eq!(controller.state().editor().text(), "please run /skill:plan  for me");
+        assert_tab_completes(&mut controller, &completions, "please run /skill:plan  for me");
         assert!(!controller.state().autocomplete.visible);
     }
 
@@ -315,18 +308,10 @@ mod tests {
     fn test_autocomplete_chains_directory_completion() {
         let completions = CompletionSet::from_sources(crate::repl::interactive::CompletionSources::new())
             .with_files(vec!["src/repl/".to_string(), "src/main.rs".to_string()]);
-        let mut controller = crate::repl::test_controller();
-        controller.state_mut().editor_mut().set_text_with_cursor("@src", 4);
-        update_autocomplete_state_generic(&mut controller, &completions);
-        assert!(controller.state().autocomplete.visible);
-        assert_eq!(
-            controller.state().autocomplete.selected_item().unwrap().value,
-            "@src/repl/"
-        );
+        let mut controller = init_autocomplete_controller_at("@src", 4, &completions);
+        assert_autocomplete_selected(&controller, "@src/repl/");
 
-        let res = press_key(&mut controller, &completions, KeyCode::Tab);
-        assert!(matches!(res, AutocompleteKeyResult::Handled));
-        assert_eq!(controller.state().editor().text(), "@src/repl/");
+        assert_tab_completes(&mut controller, &completions, "@src/repl/");
         // Because it ended in '/', autocomplete should chain and re-trigger
         assert!(controller.state().autocomplete.visible);
     }

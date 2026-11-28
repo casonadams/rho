@@ -10,6 +10,14 @@ fn layout_with(system_message: Option<&str>, footer: &FooterState) -> Interactiv
     })
 }
 
+fn quota_footer() -> FooterState {
+    FooterState {
+        activity: Activity::Idle,
+        quota: Some("5h: 80%".into()),
+        ..FooterState::default()
+    }
+}
+
 #[test]
 fn system_message_renders_in_footer_status_slot() {
     let footer = FooterState::default();
@@ -34,10 +42,8 @@ fn system_message_does_not_change_layout_height_or_cursor_row() {
 #[test]
 fn expired_message_falls_back_to_quota_in_status_slot() {
     let footer = FooterState {
-        activity: Activity::Idle,
         cwd: Some("/work".into()),
-        quota: Some("5h: 80%".into()),
-        ..FooterState::default()
+        ..quota_footer()
     };
     let active = layout_with(Some("Model: gpt-4o (openai)"), &footer);
     assert!(active.footer_lines[0].contains("Model: gpt-4o"));
@@ -58,12 +64,7 @@ fn multiline_message_flattens_without_growing_layout() {
 
 #[test]
 fn blank_message_falls_back_to_persistent_status() {
-    let footer = FooterState {
-        activity: Activity::Idle,
-        quota: Some("5h: 80%".into()),
-        ..FooterState::default()
-    };
-    let layout = layout_with(Some("   "), &footer);
+    let layout = layout_with(Some("   "), &quota_footer());
     assert!(layout.footer_lines[0].ends_with("5h: 80%"));
     assert!(!layout.footer_lines[0].contains("Model:"));
 }

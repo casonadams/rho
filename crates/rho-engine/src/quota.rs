@@ -90,24 +90,25 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
     use serde_json::json;
+    use test_case::test_case;
 
     const WINDOW: WindowSpec = WindowSpec {
         percent: &[Percent::Used("utilization"), Percent::Remaining("remaining_percent")],
         reset: &["resets_at", "reset_at"],
     };
 
-    #[test]
-    fn format_window_prefers_earlier_percent_keys_and_falls_back_to_reset_alias() {
-        let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let window = json!({ "utilization": 25.0, "remaining_percent": 10.0, "reset_at": now.timestamp() + 3600 });
-        assert_eq!(format_window(&window, &WINDOW, now).as_deref(), Some("25% 1h0m"));
+    fn now() -> chrono::DateTime<Utc> {
+        Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap()
     }
 
-    #[test]
-    fn format_window_clamps_used_percent_at_zero_remaining() {
-        let now = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let window = json!({ "utilization": 120.0 });
-        assert_eq!(format_window(&window, &WINDOW, now).as_deref(), Some("100%"));
+    #[test_case(
+        json!({ "utilization": 25.0, "remaining_percent": 10.0, "reset_at": now().timestamp() + 3600 }),
+        "25% 1h0m";
+        "prefers earlier percent keys and falls back to reset alias"
+    )]
+    #[test_case(json!({ "utilization": 120.0 }), "100%"; "clamps used percent at zero remaining")]
+    fn format_window_renders(window: serde_json::Value, expected: &str) {
+        assert_eq!(format_window(&window, &WINDOW, now()).as_deref(), Some(expected));
     }
 
     #[test]

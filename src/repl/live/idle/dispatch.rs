@@ -3,14 +3,17 @@ use super::LiveIdleContext;
 use super::modal_action::{ModalActionContext, apply_modal_key_result};
 use super::shortcut::{IdleShortcutContext, handle_shortcut_action};
 use crate::error::Result;
+use crate::repl::input_reader::PausedInput;
 use crate::repl::interactive::{CompletionSet, InteractiveHistory};
 use crate::repl::live::agent_focus;
 use crate::repl::live::autocomplete::{AutocompleteKeyResult, handle_autocomplete_key, update_autocomplete_state};
 use crate::repl::live::batch::LiveBatch;
-use crate::repl::live::modal::{agents, handle_modal_key, handle_modal_paste};
+use crate::repl::live::modal::{agents, handle_modal_key};
 use crate::repl::live::navigation::{
-    apply_completion, navigate_history_next, navigate_history_previous, record_submission,
+    apply_completion, dequeue_into_editor, navigate_history_next, navigate_history_previous, paste_text,
+    record_submission,
 };
+use crate::repl::live::types::resume_terminal;
 use crate::ui::interactive::{
     InputAction, QueuedMessage, TerminalBackend, TerminalController, UiAction, UiEffect, map_key,
 };
@@ -33,19 +36,6 @@ pub(crate) fn classify_event(event: Event) -> RawInput {
         Event::Key(key) if key.kind != crossterm::event::KeyEventKind::Release => RawInput::Key(key),
         _ => RawInput::Skip,
     }
-}
-
-pub(super) fn handle_paste<B: TerminalBackend>(
-    controller: &mut TerminalController<B>,
-    batch: &mut LiveBatch,
-    text: String,
-    completions: &CompletionSet,
-) -> Result<()> {
-    if !handle_modal_paste(controller, &text) {
-        controller.state_mut().apply(UiAction::Paste(text));
-        update_autocomplete_state(controller, completions);
-    }
-    batch.flush(controller, true)
 }
 
 fn handle_history_nav<B: TerminalBackend>(
@@ -104,16 +94,6 @@ fn handle_edit_action<B: TerminalBackend>(
     Ok(None)
 }
 
-fn handle_dequeue<B: TerminalBackend>(controller: &mut TerminalController<B>, batch: &mut LiveBatch) -> Result<()> {
-    let queued = controller.state_mut().dequeue_all();
-    if !queued.is_empty() {
-        let text = queued.into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n");
-        controller.state_mut().editor_mut().set_text(&text);
-        batch.flush(controller, true)?;
-    }
-    Ok(())
-}
-
 fn handle_completion_action<B: TerminalBackend>(
     controller: &mut TerminalController<B>,
     batch: &mut LiveBatch,
@@ -138,7 +118,7 @@ pub(crate) async fn handle_misc_action<B: TerminalBackend>(
             open_external_editor(controller, input).await?;
             batch.flush(controller, true)
         }
-        _ => handle_dequeue(controller, batch),
+        _ => dequeue_into_editor(controller, batch),
     }
 }
 
@@ -167,17 +147,6 @@ async fn finish_external_edit<B: TerminalBackend>(
     }
 }
 
-fn resume_terminal<B: TerminalBackend>(
-    controller: &mut TerminalController<B>,
-    paused: crate::repl::input_reader::PausedInput<'_>,
-) -> Result<()> {
-    let controller_res = controller.resume();
-    let input_res = paused.resume();
-    controller_res?;
-    input_res?;
-    Ok(())
-}
-
 struct EditorDraft(std::path::PathBuf);
 
 impl Drop for EditorDraft {
@@ -201,7 +170,7 @@ async fn open_external_editor<B: TerminalBackend>(
     let paused = input.pause()?;
     controller.suspend()?;
     let status = command.status().await;
-    resume_terminal(controller, paused)?;
+    resume_terminal(controller, paused, PausedInput::resume)?;
     finish_external_edit(controller, &editor, status, &draft.0).await;
     controller.redraw()?;
     Ok(())
@@ -399,7 +368,7 @@ pub(crate) fn handle_raw_paste<B: TerminalBackend>(
         renderer.set_width(controller.width());
         batch.flush(controller, true)?;
     }
-    handle_paste(controller, batch, text, completions)
+    paste_text(controller, batch, text, completions)
 }
 
 pub(crate) async fn process_raw_input<B: TerminalBackend>(
@@ -438,6 +407,7 @@ mod tests {
     use rho_test_support::EnvVarGuard;
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::process::ExitStatusExt;
+    use test_case::test_case;
 
     #[test]
     fn test_classify_event_focus_events() {
@@ -508,66 +478,44 @@ mod tests {
         std::process::ExitStatus::from_raw(code << 8)
     }
 
+    #[test_case("vim", Some("edited\n"), Ok(exit_status(0)), "edited", None; "successful edit applies the draft text")]
+    #[test_case("vim", Some("abandoned\n"), Ok(exit_status(1)), "original", Some("vim"); "non zero editor exit keeps the draft and reports it")]
+    #[test_case("vim", None, Ok(exit_status(0)), "original", Some("Could not read"); "unreadable draft keeps the text and reports the error")]
+    #[test_case(
+        "nope",
+        None,
+        Err(std::io::Error::new(std::io::ErrorKind::NotFound, "no such file")),
+        "original",
+        Some("Could not start");
+        "editor that fails to start is reported"
+    )]
     #[tokio::test]
-    async fn successful_edit_applies_the_draft_text() {
+    async fn finish_external_edit_applies_only_successful_edits(
+        editor: &str,
+        draft_text: Option<&str>,
+        status: std::io::Result<std::process::ExitStatus>,
+        expected_text: &str,
+        expected_message: Option<&str>,
+    ) {
         let dir = rho_test_support::TestDir::new();
         let draft = dir.join("draft.md");
-        std::fs::write(&draft, "edited\n").unwrap();
+        if let Some(text) = draft_text {
+            std::fs::write(&draft, text).unwrap();
+        }
         let mut controller = test_controller();
         controller.state_mut().editor_mut().set_text("original");
 
-        finish_external_edit(&mut controller, "vim", Ok(exit_status(0)), &draft).await;
+        finish_external_edit(&mut controller, editor, status, &draft).await;
 
-        assert_eq!(controller.state().editor().text(), "edited");
-        assert_eq!(controller.state().system_message(), None);
-    }
-
-    #[tokio::test]
-    async fn non_zero_editor_exit_keeps_the_draft_and_reports_it() {
-        let dir = rho_test_support::TestDir::new();
-        let draft = dir.join("draft.md");
-        std::fs::write(&draft, "abandoned\n").unwrap();
-        let mut controller = test_controller();
-        controller.state_mut().editor_mut().set_text("original");
-
-        finish_external_edit(&mut controller, "vim", Ok(exit_status(1)), &draft).await;
-
-        assert_eq!(controller.state().editor().text(), "original");
-        assert!(controller.state().system_message().is_some_and(|m| m.contains("vim")));
-    }
-
-    #[tokio::test]
-    async fn unreadable_draft_keeps_the_text_and_reports_the_error() {
-        let dir = rho_test_support::TestDir::new();
-        let draft = dir.join("missing.md");
-        let mut controller = test_controller();
-        controller.state_mut().editor_mut().set_text("original");
-
-        finish_external_edit(&mut controller, "vim", Ok(exit_status(0)), &draft).await;
-
-        assert_eq!(controller.state().editor().text(), "original");
-        assert!(
-            controller
-                .state()
-                .system_message()
-                .is_some_and(|m| m.contains("Could not read"))
-        );
-    }
-
-    #[tokio::test]
-    async fn editor_that_fails_to_start_is_reported() {
-        let dir = rho_test_support::TestDir::new();
-        let draft = dir.join("draft.md");
-        let mut controller = test_controller();
-        let err = std::io::Error::new(std::io::ErrorKind::NotFound, "no such file");
-
-        finish_external_edit(&mut controller, "nope", Err(err), &draft).await;
-
-        assert!(
-            controller
-                .state()
-                .system_message()
-                .is_some_and(|m| m.contains("Could not start"))
-        );
+        assert_eq!(controller.state().editor().text(), expected_text);
+        match expected_message {
+            None => assert_eq!(controller.state().system_message(), None),
+            Some(fragment) => assert!(
+                controller
+                    .state()
+                    .system_message()
+                    .is_some_and(|m| m.contains(fragment))
+            ),
+        }
     }
 }

@@ -84,6 +84,10 @@ async fn apply(b: &mut Branches, result: ModalKeyResult) {
     assert!(apply_modal_key_result(result, ctx, &mut b.batch).await.unwrap());
 }
 
+async fn active_leaf(b: &Branches) -> Option<String> {
+    b.engine.session_manager.active_leaf_id().await.unwrap()
+}
+
 async fn has_branch_summary(b: &Branches) -> bool {
     let tree = b.engine.session_manager.load_tree().await.unwrap();
     tree.nodes.values().any(|n| n.kind == TreeNodeKind::BranchSummary)
@@ -105,10 +109,7 @@ async fn switching_away_from_an_answered_branch_asks_in_a_modal_before_switching
             old_leaf: b.abandoned.clone(),
         }
     );
-    assert_eq!(
-        b.engine.session_manager.active_leaf_id().await.unwrap(),
-        Some(b.abandoned.clone())
-    );
+    assert_eq!(active_leaf(&b).await, Some(b.abandoned.clone()));
 }
 
 #[tokio::test]
@@ -122,10 +123,7 @@ async fn declining_the_summary_switches_without_recording_one() {
     apply(&mut b, choice).await;
 
     assert!(b.controller.state().active_modal().is_none());
-    assert_eq!(
-        b.engine.session_manager.active_leaf_id().await.unwrap(),
-        Some(b.kept.clone())
-    );
+    assert_eq!(active_leaf(&b).await, Some(b.kept.clone()));
     assert!(!has_branch_summary(&b).await);
 }
 
@@ -138,7 +136,7 @@ async fn accepting_the_summary_records_one_and_switches() {
     let choice = press(&mut b, KeyCode::Enter);
     apply(&mut b, choice).await;
 
-    let leaf = b.engine.session_manager.active_leaf_id().await.unwrap().unwrap();
+    let leaf = active_leaf(&b).await.unwrap();
     let tree = b.engine.session_manager.load_tree().await.unwrap();
     let summary_node = &tree.nodes[&leaf];
     assert_eq!(summary_node.kind, TreeNodeKind::BranchSummary);
@@ -155,10 +153,7 @@ async fn escape_cancels_the_switch_and_keeps_the_current_branch() {
 
     assert_eq!(result, ModalKeyResult::Handled);
     assert!(b.controller.state().active_modal().is_none());
-    assert_eq!(
-        b.engine.session_manager.active_leaf_id().await.unwrap(),
-        Some(b.abandoned.clone())
-    );
+    assert_eq!(active_leaf(&b).await, Some(b.abandoned.clone()));
 }
 
 #[tokio::test]
@@ -172,13 +167,10 @@ async fn a_branch_without_an_assistant_turn_switches_without_asking() {
         .append_messages(&session_id, vec![ChatMessage::user("q"), ChatMessage::assistant("a")])
         .await
         .unwrap();
-    b.abandoned = b.engine.session_manager.active_leaf_id().await.unwrap().unwrap();
+    b.abandoned = active_leaf(&b).await.unwrap();
 
     request_switch_to_kept(&mut b).await;
 
     assert!(b.controller.state().active_modal().is_none());
-    assert_eq!(
-        b.engine.session_manager.active_leaf_id().await.unwrap(),
-        Some(b.kept.clone())
-    );
+    assert_eq!(active_leaf(&b).await, Some(b.kept.clone()));
 }

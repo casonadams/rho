@@ -5,13 +5,10 @@ use std::path::{Path, PathBuf};
 
 pub fn resolved_agents(project_dir: Option<&Path>) -> Vec<ResolvedAgent> {
     let fallback = crate::config::dirs_fallback();
-    let mut out = Vec::new();
-    let paths = AgentResolutionPaths {
+    collect_agents(AgentResolutionPaths {
         project_dir,
         home_dir: Some(&fallback),
-    };
-    collect_agents(paths, &mut out);
-    out
+    })
 }
 
 pub async fn resolved_agents_for_paths_async(
@@ -19,16 +16,10 @@ pub async fn resolved_agents_for_paths_async(
     home_dir: Option<PathBuf>,
 ) -> Vec<ResolvedAgent> {
     tokio::task::spawn_blocking(move || {
-        let (p, h) = (project_dir, home_dir);
-        let mut out = Vec::new();
-        collect_agents(
-            AgentResolutionPaths {
-                project_dir: p.as_deref(),
-                home_dir: h.as_deref(),
-            },
-            &mut out,
-        );
-        out
+        collect_agents(AgentResolutionPaths {
+            project_dir: project_dir.as_deref(),
+            home_dir: home_dir.as_deref(),
+        })
     })
     .await
     .unwrap_or_default()
@@ -45,16 +36,11 @@ pub fn resolved_personas(project_dir: Option<&Path>) -> Vec<PersonaMetadata> {
 }
 
 pub fn resolved_personas_for_paths(paths: AgentResolutionPaths<'_>) -> Vec<PersonaMetadata> {
-    let mut resolved: Vec<PersonaMetadata> = Vec::new();
-    for (dir, _) in search_dirs(paths, ".agents/personas", &[".agents/personas"]) {
-        scan_recursive(&dir, &mut |path| {
-            if let Some(persona) = parse_persona_file(path) {
-                replace_or_push(&mut resolved, persona, |p| &p.name);
-            }
-        });
-    }
-    resolved.sort_by(|left, right| left.name.cmp(&right.name));
-    resolved
+    resolve_by_name(
+        search_dirs(paths, ".agents/personas", &[".agents/personas"]),
+        |path, _| parse_persona_file(path),
+        |persona| &persona.name,
+    )
 }
 
 fn search_dirs(
@@ -78,18 +64,32 @@ fn search_dirs(
     dirs
 }
 
-fn collect_agents(paths: AgentResolutionPaths<'_>, resolved: &mut Vec<ResolvedAgent>) {
-    for (dir, origin) in search_dirs(paths, ".agents/agents", &[".claude/agents", ".agents/agents"]) {
+fn collect_agents(paths: AgentResolutionPaths<'_>) -> Vec<ResolvedAgent> {
+    resolve_by_name(
+        search_dirs(paths, ".agents/agents", &[".claude/agents", ".agents/agents"]),
+        |path, origin| parse_agent_file(path).map(|metadata| ResolvedAgent { metadata, origin }),
+        |agent| &agent.metadata.name,
+    )
+}
+
+fn resolve_by_name<T>(
+    dirs: Vec<(PathBuf, AgentOrigin)>,
+    parse: impl Fn(&Path, AgentOrigin) -> Option<T>,
+    name: fn(&T) -> &String,
+) -> Vec<T> {
+    let mut resolved = Vec::new();
+    for (dir, origin) in dirs {
         scan_recursive(&dir, &mut |path| {
-            if let Some(metadata) = parse_agent_file(path) {
-                replace_or_push(resolved, ResolvedAgent { metadata, origin }, |a| &a.metadata.name);
+            if let Some(item) = parse(path, origin) {
+                replace_or_push(&mut resolved, item, name);
             }
         });
     }
-    resolved.sort_by(|left, right| left.metadata.name.cmp(&right.metadata.name));
+    resolved.sort_by(|left, right| name(left).cmp(name(right)));
+    resolved
 }
 
-fn replace_or_push<T>(resolved: &mut Vec<T>, item: T, name: impl Fn(&T) -> &String) {
+fn replace_or_push<T>(resolved: &mut Vec<T>, item: T, name: fn(&T) -> &String) {
     match resolved
         .iter()
         .position(|existing| name(existing).eq_ignore_ascii_case(name(&item)))

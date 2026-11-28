@@ -882,26 +882,31 @@ mod tests {
         );
     }
 
+    fn column(id: &str, children: &[&str]) -> A2uiComponent {
+        A2uiComponent::new(
+            id,
+            A2uiComponentKind::Column {
+                children: children.iter().map(|child| child.to_string()).collect(),
+                gap: None,
+            },
+        )
+    }
+
+    fn body_text(id: &str, text: &str) -> A2uiComponent {
+        A2uiComponent::new(
+            id,
+            A2uiComponentKind::Text {
+                text: BoundString::literal(text),
+                usage_hint: TextUsageHint::Body,
+                tone: None,
+            },
+        )
+    }
+
     #[test]
     fn component_shared_by_two_parents_renders_under_each() {
         let surface = build_surface(
-            vec![
-                A2uiComponent::new(
-                    "root",
-                    A2uiComponentKind::Column {
-                        children: vec!["shared".to_string(), "shared".to_string()],
-                        gap: None,
-                    },
-                ),
-                A2uiComponent::new(
-                    "shared",
-                    A2uiComponentKind::Text {
-                        text: BoundString::literal("hi"),
-                        usage_hint: TextUsageHint::Body,
-                        tone: None,
-                    },
-                ),
-            ],
+            vec![column("root", &["shared", "shared"]), body_text("shared", "hi")],
             json!({}),
         );
         let lines = render_surface(&surface, 40, &Theme::default());
@@ -912,28 +917,9 @@ mod tests {
     fn handles_cycles_without_infinite_recursion() {
         let surface = build_surface(
             vec![
-                A2uiComponent::new(
-                    "root",
-                    A2uiComponentKind::Column {
-                        children: vec!["a".to_string()],
-                        gap: None,
-                    },
-                ),
-                A2uiComponent::new(
-                    "a",
-                    A2uiComponentKind::Column {
-                        children: vec!["root".to_string(), "b".to_string()],
-                        gap: None,
-                    },
-                ),
-                A2uiComponent::new(
-                    "b",
-                    A2uiComponentKind::Text {
-                        text: BoundString::literal("leaf"),
-                        usage_hint: TextUsageHint::Body,
-                        tone: None,
-                    },
-                ),
+                column("root", &["a"]),
+                column("a", &["root", "b"]),
+                body_text("b", "leaf"),
             ],
             json!({}),
         );

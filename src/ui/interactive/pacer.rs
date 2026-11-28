@@ -165,15 +165,18 @@ mod tests {
         assert!(pacer.is_empty());
     }
 
-    #[test]
-    fn a_burst_after_a_pause_is_spread_over_the_pause_in_order() {
+    fn drain_line_burst_after_pause(burst: &str) -> (String, Vec<usize>) {
         let base = Instant::now();
         let mut pacer = Pacer::new(Unit::Line);
         pacer.push(&lines(1..=1), at(base, 0));
         pacer.release(at(base, 0));
-        pacer.push(&lines(2..=21), at(base, 400));
+        pacer.push(burst, at(base, 400));
+        drain_over(&mut pacer, base, 400)
+    }
 
-        let (shown, per_frame) = drain_over(&mut pacer, base, 400);
+    #[test]
+    fn a_burst_after_a_pause_is_spread_over_the_pause_in_order() {
+        let (shown, per_frame) = drain_line_burst_after_pause(&lines(2..=21));
 
         assert_eq!(shown, lines(2..=21));
         assert!(per_frame.iter().all(|&n| n <= 2), "{per_frame:?}");
@@ -182,13 +185,7 @@ mod tests {
 
     #[test]
     fn a_small_burst_is_released_one_unit_at_a_time_not_all_at_once() {
-        let base = Instant::now();
-        let mut pacer = Pacer::new(Unit::Line);
-        pacer.push(&lines(1..=1), at(base, 0));
-        pacer.release(at(base, 0));
-        pacer.push(&lines(2..=4), at(base, 400));
-
-        let (shown, per_frame) = drain_over(&mut pacer, base, 400);
+        let (shown, per_frame) = drain_line_burst_after_pause(&lines(2..=4));
 
         assert_eq!(shown, lines(2..=4));
         let showing_frames = per_frame.iter().filter(|&&n| n > 0).count();

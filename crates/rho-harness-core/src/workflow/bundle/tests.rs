@@ -1,10 +1,6 @@
 use super::*;
+use crate::test_support::write_file;
 use test_case::test_case;
-
-fn write(path: &Path, text: &str) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
-}
 
 fn temp_root(label: &str) -> rho_test_support::TestDir {
     rho_test_support::TestDir::with_prefix(&format!("rho_workflow_{label}_"))
@@ -23,23 +19,23 @@ fn ships_only_the_builtin_audit_and_it_loads_cleanly() {
 fn loads_bundles_and_single_files_with_project_overriding_user() {
     let root = temp_root("discover");
     let (home, project) = (root.join("home"), root.join("project"));
-    write(
+    write_file(
         &home.join(".agents/workflows/refine.xml"),
         "<workflow description=\"user\"><run cmd=\"true\"/></workflow>",
     );
-    write(
+    write_file(
         &project.join(".agents/workflows/refine/workflow.xml"),
         "<workflow description=\"project\"><call workflow=\"round\" profile=\"x\"/></workflow>",
     );
-    write(
+    write_file(
         &project.join(".agents/workflows/refine/round.xml"),
         "<workflow><input name=\"profile\"/><agent use=\"implementor\" prompt-file=\"prompts/fix.md\"/></workflow>",
     );
-    write(
+    write_file(
         &project.join(".agents/workflows/refine/prompts/fix.md"),
         "Fix {{profile}}",
     );
-    write(
+    write_file(
         &project.join(".agents/workflows/refine/agents/implementor.md"),
         "---\nname: implementor\ntools: read, edit\n---\nFix things.",
     );
@@ -59,33 +55,37 @@ fn loads_bundles_and_single_files_with_project_overriding_user() {
     assert_eq!(round.inputs[0].name, "profile");
 }
 
+fn discover_project_workflows(label: &str, files: &[(&str, &str)]) -> (Vec<String>, String) {
+    let root = temp_root(label);
+    let dir = root.join(".agents/workflows");
+    for (name, text) in files {
+        write_file(&dir.join(name), text);
+    }
+    let catalog = WorkflowCatalog::discover(Some(&root), None);
+    let names = catalog.bundles.iter().map(|b| b.name.clone()).collect();
+    (names, catalog.errors.join("\n"))
+}
+
 #[test]
 fn invalid_workflows_are_reported_not_loaded() {
-    let root = temp_root("invalid");
-    let dir = root.join(".agents/workflows");
-    write(&dir.join("broken.xml"), "<workflow><run/></workflow>");
-    write(
-        &dir.join("caller.xml"),
-        "<workflow><call workflow=\"ghost\"/></workflow>",
+    let (names, errors) = discover_project_workflows(
+        "invalid",
+        &[
+            ("broken.xml", "<workflow><run/></workflow>"),
+            ("caller.xml", "<workflow><call workflow=\"ghost\"/></workflow>"),
+            ("selfish.xml", "<workflow><call workflow=\"selfish\"/></workflow>"),
+            (
+                "shape.xml",
+                "<workflow><call workflow=\"inner\" nope=\"x\"/></workflow>",
+            ),
+            (
+                "inner.xml",
+                "<workflow><input name=\"a\"/><run cmd=\"true\"/></workflow>",
+            ),
+            ("notes.txt", "ignored"),
+        ],
     );
-    write(
-        &dir.join("selfish.xml"),
-        "<workflow><call workflow=\"selfish\"/></workflow>",
-    );
-    write(
-        &dir.join("shape.xml"),
-        "<workflow><call workflow=\"inner\" nope=\"x\"/></workflow>",
-    );
-    write(
-        &dir.join("inner.xml"),
-        "<workflow><input name=\"a\"/><run cmd=\"true\"/></workflow>",
-    );
-    write(&dir.join("notes.txt"), "ignored");
-
-    let catalog = WorkflowCatalog::discover(Some(&root), None);
-    let names: Vec<&str> = catalog.bundles.iter().map(|b| b.name.as_str()).collect();
     assert_eq!(names, ["audit", "inner"]);
-    let errors = catalog.errors.join("\n");
     for expected in [
         "missing required attribute 'cmd'",
         "unknown workflow 'ghost'",
@@ -98,18 +98,17 @@ fn invalid_workflows_are_reported_not_loaded() {
 
 #[test]
 fn mutual_call_cycles_are_reported_not_loaded() {
-    let root = temp_root("cycle");
-    let dir = root.join(".agents/workflows");
-    write(&dir.join("a.xml"), "<workflow><call workflow=\"b\"/></workflow>");
-    write(&dir.join("b.xml"), "<workflow><call workflow=\"c\"/></workflow>");
-    write(&dir.join("c.xml"), "<workflow><call workflow=\"a\"/></workflow>");
-    write(&dir.join("leaf.xml"), "<workflow><run cmd=\"true\"/></workflow>");
-    write(&dir.join("user.xml"), "<workflow><call workflow=\"leaf\"/></workflow>");
-
-    let catalog = WorkflowCatalog::discover(Some(&root), None);
-    let names: Vec<&str> = catalog.bundles.iter().map(|b| b.name.as_str()).collect();
+    let (names, errors) = discover_project_workflows(
+        "cycle",
+        &[
+            ("a.xml", "<workflow><call workflow=\"b\"/></workflow>"),
+            ("b.xml", "<workflow><call workflow=\"c\"/></workflow>"),
+            ("c.xml", "<workflow><call workflow=\"a\"/></workflow>"),
+            ("leaf.xml", "<workflow><run cmd=\"true\"/></workflow>"),
+            ("user.xml", "<workflow><call workflow=\"leaf\"/></workflow>"),
+        ],
+    );
     assert_eq!(names, ["audit", "leaf", "user"]);
-    let errors = catalog.errors.join("\n");
     assert!(errors.contains("a -> b -> c -> a"), "{errors}");
 }
 

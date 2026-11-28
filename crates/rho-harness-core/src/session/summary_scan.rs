@@ -147,7 +147,7 @@ mod tests {
     use super::*;
     use crate::session::SessionManager;
     use crate::session::format::load_file;
-    use crate::session::tests::{LEGACY_V2_ID, LEGACY_V2_SESSION, tool_round};
+    use crate::session::tests::{LEGACY_V2_ID, LEGACY_V2_SESSION, new_session_async, tool_round, write_session_file};
     use test_case::test_case;
 
     async fn scan(manager: &SessionManager) -> ScannedSession {
@@ -157,8 +157,7 @@ mod tests {
     #[tokio::test]
     async fn scan_matches_the_replayed_tree_across_names_branches_and_resets() {
         let dir = crate::test_support::temp_dir();
-        let session = SessionManager::new_async(&dir, None).await.unwrap();
-        let sid = session.session_id.clone();
+        let (session, sid) = new_session_async(&dir).await;
         let turn = |n: usize| {
             vec![
                 ChatMessage::user(format!("q{n}")),
@@ -217,8 +216,7 @@ mod tests {
     #[test]
     fn scan_reads_version_2_promoted_turns() {
         let dir = crate::test_support::temp_dir();
-        let path = dir.join(format!("{LEGACY_V2_ID}.jsonl"));
-        std::fs::write(&path, LEGACY_V2_SESSION).unwrap();
+        let path = write_session_file(&dir, LEGACY_V2_ID, LEGACY_V2_SESSION);
 
         let (_, scanned) = scan_session(&path, LEGACY_V2_ID).unwrap();
 
@@ -237,8 +235,11 @@ mod tests {
         let child = r#"{"record_type":"tree_node","node":{"id":"c","parent_id":"r","messages":"not messages"}}"#;
         let event = r#"{"record_type":"audit_event","event":{"payload":{"anything":[1,2,3]}}}"#;
         let named = r#"{"record_type":"session_named","name":"Named"}"#;
-        let path = dir.join(format!("{id}.jsonl"));
-        std::fs::write(&path, format!("{header}\n{root}\n{child}\n{event}\n{named}\n{{\"torn")).unwrap();
+        let path = write_session_file(
+            &dir,
+            id,
+            &format!("{header}\n{root}\n{child}\n{event}\n{named}\n{{\"torn"),
+        );
 
         let (created_at, scanned) = scan_session(&path, id).unwrap();
 
@@ -259,8 +260,7 @@ mod tests {
     )]
     fn scan_rejects_headerless_and_malformed_files(body: &str, expected: &str) {
         let dir = crate::test_support::temp_dir();
-        let path = dir.join("bad.jsonl");
-        std::fs::write(&path, body).unwrap();
+        let path = write_session_file(&dir, "bad", body);
         let error = scan_session(&path, "bad").unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
     }

@@ -5,17 +5,13 @@
 
 use super::post_decision;
 use super::types::{
-    DecisionAnswer, DecisionInput, DecisionModel, DecisionPart, DecisionQuestion, DecisionRequest, DecisionResponse,
-    DecisionUsage,
+    DecisionInput, DecisionModel, DecisionPart, DecisionQuestion, DecisionRequest, DecisionResponse, DecisionUsage,
 };
-use crate::gemini::client::DEFAULT_BASE_URL;
-use crate::http::header_value;
-use crate::provider::error::{HttpFailure, error_message_or_excerpt};
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderValue};
+use crate::gemini::client::{DEFAULT_BASE_URL, gemini_headers};
+use crate::provider::error::error_message_or_excerpt;
 use rho_harness_core::error::AppError;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub struct GeminiDecisionClient {
@@ -53,17 +49,6 @@ impl GeminiDecisionClient {
 
     fn endpoint_url(&self) -> String {
         format!("{}/decisions", self.base_url)
-    }
-
-    fn headers(&self) -> Result<HeaderMap, HttpFailure> {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
-        headers.insert(
-            "x-goog-api-key",
-            header_value(self.api_key.trim(), "The Gemini API key")?,
-        );
-        Ok(headers)
     }
 }
 
@@ -145,12 +130,14 @@ struct WireUsage {
     total_tokens: u64,
 }
 
-#[derive(Deserialize)]
-struct WireResponse {
-    #[serde(default)]
-    answers: BTreeMap<String, DecisionAnswer>,
-    #[serde(default)]
-    usage: Option<WireUsage>,
+impl From<WireUsage> for DecisionUsage {
+    fn from(u: WireUsage) -> Self {
+        Self {
+            input_tokens: u.total_input_tokens,
+            output_tokens: u.total_output_tokens,
+            total_tokens: u.total_tokens,
+        }
+    }
 }
 
 fn friendly_error(status: Option<u16>, body: &str) -> String {
@@ -178,65 +165,41 @@ impl DecisionModel for GeminiDecisionClient {
 
     async fn decide(&self, request: DecisionRequest) -> Result<DecisionResponse, AppError> {
         let body = build_request_body(&self.model, &request);
-        let parsed: WireResponse = post_decision(
+        post_decision::<WireUsage>(
             &self.endpoint_url(),
-            self.headers(),
+            gemini_headers(&self.api_key, "application/json"),
             &body,
             "Gemini Decisions",
             friendly_error,
         )
-        .await?;
-        let usage = parsed.usage.map_or_else(DecisionUsage::default, |u| DecisionUsage {
-            input_tokens: u.total_input_tokens,
-            output_tokens: u.total_output_tokens,
-            total_tokens: u.total_tokens,
-        });
-        Ok(DecisionResponse {
-            answers: parsed.answers,
-            usage,
-        })
+        .await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use crate::decision::serve_one_json;
+    use std::collections::BTreeMap;
 
     #[test]
     fn debug_redacts_api_key() {
         let client = GeminiDecisionClient::new("AIza-secret", "gemini-decision-1");
-        let debug = format!("{client:?}");
-        assert!(!debug.contains("AIza-secret"), "{debug}");
-        assert!(debug.contains("gemini-decision-1"));
+        crate::test_support::assert_debug_redacts(&client, "AIza-secret", "gemini-decision-1");
     }
 
     #[tokio::test]
     async fn decides_over_loopback_with_native_v1beta_decisions_wire_shape() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 4096];
-            let n = sock.read(&mut buf).await.unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            let payload = r#"{
+        let (addr, server) = serve_one_json(
+            r#"{
                 "answers": {
                     "is_safe": { "type": "noul", "noul": 0.96, "confidence": 0.96 },
                     "risk": { "type": "choice", "choice": "safe_local", "probabilities": { "safe_local": 0.99, "destructive": 0.01 }, "confidence": 0.99 }
                 },
                 "usage": { "total_input_tokens": 120, "total_output_tokens": 0, "total_tokens": 120 }
-            }"#;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                payload.len(),
-                payload
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
-            req
-        });
+            }"#,
+        )
+        .await;
 
         let client =
             GeminiDecisionClient::new("gem-key", "gemini-decision-1").with_base_url(format!("http://{addr}/v1beta"));

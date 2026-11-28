@@ -1,18 +1,26 @@
-use super::fake::{FakeTerminal, Operation, controller};
+use super::fake::{FakeTerminal, Operation, SharedOperations, controller, wrote};
 use crate::ui::interactive::controller::TerminalController;
 use crate::ui::interactive::{Activity, InteractiveState};
 
+fn controller_with_activity(width: u16, activity: Activity) -> (TerminalController<FakeTerminal>, SharedOperations) {
+    let (backend, operations, _) = FakeTerminal::new(width);
+    let mut state = InteractiveState::default();
+    state.footer_mut().activity = activity;
+    (TerminalController::new(backend, state).unwrap(), operations)
+}
+
+fn tick_ops(controller: &mut TerminalController<FakeTerminal>, operations: &SharedOperations) -> Vec<Operation> {
+    operations.borrow_mut().clear();
+    controller.tick().unwrap();
+    operations.borrow().clone()
+}
+
 #[test]
 fn busy_working_line_renders_above_the_editor() {
-    let (backend, operations, _) = FakeTerminal::new(60);
-    let mut state = InteractiveState::default();
-    state.footer_mut().activity = Activity::Thinking;
-    let mut controller = TerminalController::new(backend, state).unwrap();
-    operations.borrow_mut().clear();
+    let (mut controller, operations) = controller_with_activity(60, Activity::Thinking);
 
-    controller.tick().unwrap();
+    let ops = tick_ops(&mut controller, &operations);
 
-    let ops = operations.borrow();
     let working_index = ops.iter().position(|op| {
         matches!(
             op,
@@ -29,34 +37,21 @@ fn busy_working_line_renders_above_the_editor() {
 
 #[test]
 fn busy_working_line_disappears_when_idle() {
-    let (backend, operations, _) = FakeTerminal::new(20);
-    let mut state = InteractiveState::default();
-    state.footer_mut().activity = Activity::Working;
-    let mut controller = TerminalController::new(backend, state).unwrap();
+    let (mut controller, operations) = controller_with_activity(20, Activity::Working);
     controller.state_mut().footer_mut().activity = Activity::Idle;
-    operations.borrow_mut().clear();
 
-    controller.tick().unwrap();
+    let ops = tick_ops(&mut controller, &operations);
 
-    let ops = operations.borrow();
-    assert!(
-        !ops.iter()
-            .any(|op| matches!(op, Operation::Write(text) if text.contains("working") || text.contains("thinking")))
-    );
+    assert!(!wrote(&ops, "working") && !wrote(&ops, "thinking"));
 }
 
 #[test]
 fn footer_carries_no_spinner_or_activity_label_when_busy() {
-    let (backend, operations, _) = FakeTerminal::new(60);
-    let mut state = InteractiveState::default();
-    state.footer_mut().activity = Activity::Working;
-    state.footer_mut().model = "model".into();
-    let mut controller = TerminalController::new(backend, state).unwrap();
-    operations.borrow_mut().clear();
+    let (mut controller, operations) = controller_with_activity(60, Activity::Working);
+    controller.state_mut().footer_mut().model = "model".into();
 
-    controller.tick().unwrap();
+    let ops = tick_ops(&mut controller, &operations);
 
-    let ops = operations.borrow();
     assert!(
         ops.iter()
             .any(|op| matches!(op, Operation::Write(text) if text.contains("model") && text.contains("\u{1b}[2m")))
@@ -68,24 +63,17 @@ fn footer_carries_no_spinner_or_activity_label_when_busy() {
 
 #[test]
 fn unfocused_controller_preserves_working_line_and_suppresses_software_cursor() {
-    let (backend, operations, _) = FakeTerminal::new(60);
-    let mut state = InteractiveState::default();
-    state.footer_mut().activity = Activity::Working;
-    let mut controller = TerminalController::new(backend, state).unwrap();
+    let (mut controller, operations) = controller_with_activity(60, Activity::Working);
     controller.set_focused(false);
-    operations.borrow_mut().clear();
 
-    controller.tick().unwrap();
+    let ops = tick_ops(&mut controller, &operations);
 
-    let ops = operations.borrow();
     assert!(
-        ops.iter()
-            .any(|op| matches!(op, Operation::Write(text) if text.contains("working"))),
+        wrote(&ops, "working"),
         "working line with spinner text must remain visible when unfocused"
     );
     assert!(
-        !ops.iter()
-            .any(|op| matches!(op, Operation::Write(text) if text.contains("\x1b[7m"))),
+        !wrote(&ops, "\x1b[7m"),
         "software cursor must be suppressed when unfocused"
     );
 }
@@ -93,16 +81,8 @@ fn unfocused_controller_preserves_working_line_and_suppresses_software_cursor() 
 #[test]
 fn idle_footer_is_rendered_dimmed() {
     let (mut controller, operations, _) = controller(20);
-    operations.borrow_mut().clear();
 
-    controller.tick().unwrap();
-
-    assert!(
-        operations
-            .borrow()
-            .iter()
-            .any(|op| matches!(op, Operation::Write(text) if text.contains("\u{1b}[2m")))
-    );
+    assert!(wrote(&tick_ops(&mut controller, &operations), "\u{1b}[2m"));
 }
 
 #[test]

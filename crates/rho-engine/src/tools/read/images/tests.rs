@@ -3,20 +3,17 @@ use super::dimension_note;
 use super::process_image;
 use super::resize::{MAX_BASE64_BYTES, ResizeLimits, resize_with_limits, shrink};
 use super::sniff::{SniffedMime, detect_supported_image_mime};
+use crate::test_support::solid_image;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use image::codecs::png::{CompressionType, FilterType, PngEncoder};
 use image::{ExtendedColorType, ImageEncoder, ImageFormat, Rgba};
-use std::io::Cursor;
 use test_case::test_case;
 
 const PNG_SIGNATURE: [u8; 8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
 
 fn solid_png(width: u32, height: u32) -> Vec<u8> {
-    let img = image::RgbaImage::from_fn(width, height, |_, _| Rgba([180, 60, 30, 255]));
-    let mut buf = Cursor::new(Vec::new());
-    img.write_to(&mut buf, ImageFormat::Png).unwrap();
-    buf.into_inner()
+    solid_image(ImageFormat::Png, width, height)
 }
 
 fn noise_png(width: u32, height: u32) -> Vec<u8> {
@@ -32,10 +29,7 @@ fn noise_png(width: u32, height: u32) -> Vec<u8> {
 }
 
 fn gif_fixture() -> Vec<u8> {
-    let img = image::RgbaImage::from_fn(4, 4, |_, _| Rgba([10, 200, 90, 255]));
-    let mut buf = Cursor::new(Vec::new());
-    img.write_to(&mut buf, ImageFormat::Gif).unwrap();
-    buf.into_inner()
+    solid_image(ImageFormat::Gif, 4, 4)
 }
 
 /// Real 2×2 24-bit BMP with controllable planes/bpp for header-sanity tests.
@@ -143,20 +137,11 @@ fn sniff_validates_bmp_dib_and_offsets() {
     assert_eq!(detect_supported_image_mime(&truncated), None);
 }
 
-#[test]
-fn small_png_passes_through_unchanged() {
-    let bytes = solid_png(4, 4);
-    let processed = process_image(&bytes, "image/png").unwrap();
-    assert_eq!(processed.mime, "image/png");
-    assert_eq!(processed.data, STANDARD.encode(&bytes));
-    assert!(processed.hints.is_empty());
-}
-
-#[test]
-fn gif_passes_through_without_reencoding() {
-    let bytes = gif_fixture();
-    let processed = process_image(&bytes, "image/gif").unwrap();
-    assert_eq!(processed.mime, "image/gif");
+#[test_case(solid_png(4, 4), "image/png"; "small png passes through unchanged")]
+#[test_case(gif_fixture(), "image/gif"; "gif passes through without reencoding")]
+fn small_images_pass_through_unchanged(bytes: Vec<u8>, mime: &'static str) {
+    let processed = process_image(&bytes, mime).unwrap();
+    assert_eq!(processed.mime, mime);
     assert_eq!(processed.data, STANDARD.encode(&bytes));
     assert!(processed.hints.is_empty());
 }

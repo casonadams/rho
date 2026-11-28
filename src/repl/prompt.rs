@@ -1,14 +1,6 @@
 use reedline::{Prompt, PromptEditMode, PromptHistorySearch};
 use std::borrow::Cow;
 
-pub(crate) fn read_answer<R: std::io::BufRead, W: std::io::Write>(
-    reader: &mut R,
-    writer: &mut W,
-    prompt: &str,
-) -> Option<String> {
-    try_read_answer(reader, writer, prompt).ok()
-}
-
 pub(crate) fn try_read_answer<R: std::io::BufRead, W: std::io::Write>(
     reader: &mut R,
     writer: &mut W,
@@ -19,6 +11,19 @@ pub(crate) fn try_read_answer<R: std::io::BufRead, W: std::io::Write>(
     let mut input = String::new();
     reader.read_line(&mut input)?;
     Ok(input)
+}
+
+pub(crate) fn prompt_numbered_choice<'a, R: std::io::BufRead, W: std::io::Write>(
+    reader: &mut R,
+    writer: &mut W,
+    heading: &str,
+    choices: &'a [String],
+) -> Option<&'a str> {
+    if choices.is_empty() {
+        return None;
+    }
+    let idx = crate::cli::auth::prompt_select_from(reader, writer, heading, choices).ok()?;
+    choices.get(idx).map(String::as_str)
 }
 
 #[derive(Debug, Clone, Copy, Default)]

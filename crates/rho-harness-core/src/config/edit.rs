@@ -32,14 +32,9 @@ pub(super) fn update_config_file(
 }
 
 fn read_config_text(path: &Path) -> Result<String> {
-    match std::fs::read_to_string(path) {
-        Ok(content) => Ok(content),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(AppError::Config(format!(
-            "Failed to read config file {}: {error}",
-            path.display()
-        ))),
-    }
+    crate::fs::read_to_string_if_exists(path)
+        .map(Option::unwrap_or_default)
+        .map_err(|error| AppError::Config(format!("Failed to read config file {}: {error}", path.display())))
 }
 
 fn parse_file_config(content: &str) -> Result<FileConfig> {

@@ -2,7 +2,8 @@ use crossterm::event::KeyEvent;
 
 use super::super::batch::LiveBatch;
 use super::super::navigation::{
-    apply_completion, navigate_history_next, navigate_history_previous, paste_clipboard_async, record_submission,
+    apply_completion, clear_editor_draft, dequeue_into_editor, navigate_history_next, navigate_history_previous,
+    paste_clipboard_async, record_submission, toggle_hide_thinking, toggle_tools_expanded,
 };
 use crate::error::Result;
 use crate::repl::interactive::{CompletionSet, InteractiveHistory};
@@ -198,43 +199,16 @@ async fn handle_edit_action<B: TerminalBackend>(
     Ok(TurnKeyResult::Handled)
 }
 
-fn toggle_tools_expanded<B: TerminalBackend>(controller: &mut TerminalController<B>) {
-    let expanded = !controller.tools_expanded();
-    let state = if expanded { "expanded" } else { "collapsed" };
-    controller.set_system_message(format!("Tool output: {state}"));
-    let _ = controller.set_tools_expanded(expanded);
-}
-
-fn toggle_hide_thinking<B: TerminalBackend>(controller: &mut TerminalController<B>) {
-    let hide = !controller.hide_thinking();
-    let state = if hide { "hidden" } else { "visible" };
-    controller.set_system_message(format!("Thinking blocks: {state}"));
-    let _ = controller.set_hide_thinking(hide);
-}
-
 pub(super) fn handle_display_toggle<B: TerminalBackend>(controller: &mut TerminalController<B>, action: &InputAction) {
     match action {
-        InputAction::ToggleExpandTools => toggle_tools_expanded(controller),
-        InputAction::ThinkingToggle => toggle_hide_thinking(controller),
+        InputAction::ToggleExpandTools => {
+            let _ = toggle_tools_expanded(controller);
+        }
+        InputAction::ThinkingToggle => {
+            let _ = toggle_hide_thinking(controller);
+        }
         _ => {}
     }
-}
-
-fn handle_dequeue<B: TerminalBackend>(ctx: &mut TurnInputContext<'_, B>) -> Result<TurnKeyResult> {
-    let queued = ctx.controller.state_mut().dequeue_all();
-    if !queued.is_empty() {
-        let text = queued.into_iter().map(|m| m.text).collect::<Vec<_>>().join("\n");
-        ctx.controller.state_mut().editor_mut().set_text(&text);
-        ctx.batch.flush(ctx.controller, true)?;
-    }
-    Ok(TurnKeyResult::Handled)
-}
-
-fn handle_clear<B: TerminalBackend>(ctx: &mut TurnInputContext<'_, B>) -> Result<TurnKeyResult> {
-    ctx.controller.state_mut().autocomplete.close();
-    ctx.controller.state_mut().editor_mut().set_text("");
-    ctx.batch.flush(ctx.controller, true)?;
-    Ok(TurnKeyResult::Handled)
 }
 
 async fn handle_turn_action<B: TerminalBackend>(
@@ -273,11 +247,10 @@ async fn view_action<B: TerminalBackend>(ctx: &mut TurnInputContext<'_, B>, acti
             paste_clipboard_async(&ctx.session.renderer, ctx.controller).await;
             ctx.batch.flush(ctx.controller, true)?;
         }
-        InputAction::DequeueQueued => {
-            handle_dequeue(ctx)?;
-        }
+        InputAction::DequeueQueued => dequeue_into_editor(ctx.controller, ctx.batch)?,
         InputAction::Clear => {
-            handle_clear(ctx)?;
+            clear_editor_draft(ctx.controller);
+            ctx.batch.flush(ctx.controller, true)?;
         }
         _ => return Ok(false),
     }

@@ -54,11 +54,8 @@ async fn apply_branch_switch(
     engine: &mut AgentEngine,
     renderer: &crate::ui::TerminalRenderer,
 ) -> Result<()> {
-    let _ = engine.switch_branch(Some(leaf_id.to_string())).await?;
-    if let Some(s) = summary
-        && let Err(err) = engine.session_manager.append_branch_summary(s, old_leaf).await
-    {
-        renderer.print_notice(&format!("  [Warning: branch summary was not saved: {err}]\n"));
+    if let Some(warning) = session_ops::switch_branch(engine, leaf_id, summary, old_leaf).await? {
+        renderer.print_notice(&format!("  [Warning: {warning}]\n"));
     }
     Ok(())
 }
@@ -107,13 +104,8 @@ pub(crate) async fn fork_session(
 }
 
 pub(crate) async fn clone_session(session: &ReplSession, engine: &AgentEngine) -> Result<()> {
-    let cloned = engine
-        .session_manager
-        .clone_session(&session.config.sessions_dir)
-        .await?;
-    session
-        .renderer
-        .print_status(&format!("Cloned session: {}", cloned.session_id));
+    let message = session_ops::clone(&session.config.sessions_dir, engine).await?;
+    session.renderer.print_status(&message);
     Ok(())
 }
 
@@ -187,24 +179,14 @@ pub(crate) async fn handle_session_manage_result(
     Ok(true)
 }
 
-pub(crate) async fn rebuild_engine_on_auth(session: &mut ReplSession, engine: &mut AgentEngine) -> Result<()> {
-    *engine = engine
-        .rebuild(session.config.clone(), session.auth_store.clone())
-        .await?;
-    session.config = engine.config.clone();
-    session.refresh_model_catalog();
-    crate::repl::report_mcp_diagnostics(session, engine);
-    Ok(())
-}
-
 async fn login(provider: Option<&str>, session: &mut ReplSession, engine: &mut AgentEngine) -> Result<()> {
     crate::cli::login_provider(provider, false, &session.config, &mut session.auth_store).await?;
-    rebuild_engine_on_auth(session, engine).await
+    session_ops::rebuild_after_auth(session, engine).await
 }
 
 async fn logout(provider: Option<&str>, session: &mut ReplSession, engine: &mut AgentEngine) -> Result<()> {
     crate::cli::logout_provider(provider, &session.config, &mut session.auth_store)?;
-    rebuild_engine_on_auth(session, engine).await
+    session_ops::rebuild_after_auth(session, engine).await
 }
 
 pub(crate) async fn handle_auth_actions(

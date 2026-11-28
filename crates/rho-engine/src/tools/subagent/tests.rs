@@ -165,23 +165,19 @@ fn test_subagent_tool_metadata() {
 
 #[test]
 fn test_role_tool_filtering() {
-    fn dummy_tool(name: &'static str) -> Arc<dyn EngineTool> {
-        Arc::new(crate::tools::GenericTool::new(name, "desc", json!({}), |_| async {
-            Ok(crate::tools::ToolResult::success("ok"))
-        }))
-    }
-
-    let all_tools = vec![
-        dummy_tool("read"),
-        dummy_tool("write"),
-        dummy_tool("edit"),
-        dummy_tool("bash"),
-        dummy_tool("fd"),
-        dummy_tool("rg"),
-        dummy_tool("lsp"),
-        dummy_tool("web_fetch"),
-        dummy_tool("web_search"),
-    ];
+    let all_tools = [
+        "read",
+        "write",
+        "edit",
+        "bash",
+        "fd",
+        "rg",
+        "lsp",
+        "web_fetch",
+        "web_search",
+    ]
+    .map(named_tool)
+    .to_vec();
 
     let names = |role: SubagentRole| -> Vec<String> {
         runner::filter_tools_for_role(&all_tools, role)
@@ -224,21 +220,9 @@ fn custom_agent_tools_follow_allow_and_deny_lists_and_default_to_read_only(
     expected: &[&str],
 ) {
     use rho_harness_core::agents::AgentMetadata;
-    fn dummy_tool(name: &'static str) -> Arc<dyn EngineTool> {
-        Arc::new(crate::tools::GenericTool::new(name, "desc", json!({}), |_| async {
-            Ok(crate::tools::ToolResult::success("ok"))
-        }))
-    }
-    let all_tools = vec![
-        dummy_tool("rg"),
-        dummy_tool("read"),
-        dummy_tool("bash"),
-        dummy_tool("edit"),
-        dummy_tool("lsp"),
-        dummy_tool("subagent"),
-        dummy_tool("memory"),
-        dummy_tool("worktree"),
-    ];
+    let all_tools = ["rg", "read", "bash", "edit", "lsp", "subagent", "memory", "worktree"]
+        .map(named_tool)
+        .to_vec();
     let list = |names: Option<&[&str]>| names.map(|names| names.iter().map(|n| n.to_string()).collect::<Vec<_>>());
     let agent = AgentMetadata {
         name: "a".into(),

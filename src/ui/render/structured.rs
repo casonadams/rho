@@ -5,10 +5,9 @@
 
 use super::card::{
     CardStatus, CardView, append_background_hint, append_failed_edit_attempt, fetch_content_kind, file_change_preview,
-    format_tool_output, normalize_tool_name, push_section, raw_output, shows_file_change, shows_output_body,
+    generic_output, normalize_tool_name, push_section, raw_output, shows_file_change, shows_output_body,
     split_bash_timeout, style_tool_header_args,
 };
-use super::diff::replace_tabs;
 use super::file_change;
 use super::formatters::format_read_expanded;
 use crate::ui::block::visible_width;
@@ -166,14 +165,6 @@ fn structured_tool_input_and_meta(tool: &ToolLine, expanded: bool, theme: &Theme
     (input, file_change::header_details(tool))
 }
 
-fn structured_generic_output(tool: &ToolLine, width: usize, expanded: bool, theme: &Theme) -> Option<String> {
-    let clean = replace_tabs(raw_output(tool).trim_end());
-    if clean.is_empty() {
-        return None;
-    }
-    Some(format_tool_output(&tool.name, &clean, width, expanded, theme))
-}
-
 fn structured_output_body(tool: &ToolLine, width: usize, view: CardView, theme: &Theme) -> Option<String> {
     if !tool.is_error && tool.name == "read" {
         return if view.show_read_expanded {
@@ -186,7 +177,7 @@ fn structured_output_body(tool: &ToolLine, width: usize, view: CardView, theme: 
         return file_change_preview(tool, view, width, theme);
     }
     if shows_output_body(tool, view) {
-        return structured_generic_output(tool, width, view.expanded, theme);
+        return generic_output(tool, width, view.expanded, theme);
     }
     None
 }
@@ -249,7 +240,9 @@ mod tests {
     use crate::ui::block::strip_ansi;
     use crate::ui::render::card::render_tool_block;
     use crate::ui::render::live_card::LiveCard;
+    use rho_test_support::assert_mentions;
     use serde_json::json;
+    use test_case::test_case;
 
     fn structured_theme() -> Theme {
         Theme {
@@ -262,48 +255,49 @@ mod tests {
         strip_ansi(&render_tool_block(tool, 60, false, false, theme))
     }
 
-    #[test]
-    fn structured_bash_card_renders_header_duration_input_and_output() {
-        let tool = ToolLine::new("bash", json!({"command": "echo hi", "timeout": 30}))
+    #[test_case(
+        ToolLine::new("bash", json!({"command": "echo hi", "timeout": 30}))
             .with_output("hi\n")
             .with_output_summary("hi")
-            .with_duration_ms(3400);
-        let rendered = render_card(&tool, &structured_theme());
-        assert!(rendered.contains("✓ Bash · timeout 30s"), "got:\n{rendered}");
-        assert!(rendered.contains("3.400s"), "got:\n{rendered}");
-        assert!(rendered.contains("Input"), "got:\n{rendered}");
-        assert!(rendered.contains("$ echo hi"), "got:\n{rendered}");
-        assert!(rendered.contains("Output"), "got:\n{rendered}");
-        assert!(!rendered.contains("Took "), "duration should be in header:\n{rendered}");
-    }
-
-    #[test]
-    fn structured_error_card_uses_cross_icon() {
-        let tool = ToolLine::new("bash", json!({"command": "false"}))
+            .with_duration_ms(3400),
+        structured_theme(),
+        &["✓ Bash · timeout 30s", "3.400s", "Input", "$ echo hi", "Output"],
+        &["Took "];
+        "structured bash card puts the duration in the header"
+    )]
+    #[test_case(
+        ToolLine::new("bash", json!({"command": "false"}))
             .with_output("exit 1")
             .with_output_summary("exit 1")
             .failed()
-            .with_duration_ms(12);
-        let rendered = render_card(&tool, &structured_theme());
-        assert!(rendered.contains("✗ Bash"), "got:\n{rendered}");
-        assert!(rendered.contains("12ms"), "got:\n{rendered}");
-    }
-
-    #[test]
-    fn structured_read_card_places_path_under_input_and_omits_empty_output() {
-        let tool = ToolLine::new("read", json!({"path": "src/main.rs", "offset": 1, "limit": 20}))
+            .with_duration_ms(12),
+        structured_theme(),
+        &["✗ Bash", "12ms"],
+        &[];
+        "structured error card uses a cross icon"
+    )]
+    #[test_case(
+        ToolLine::new("read", json!({"path": "src/main.rs", "offset": 1, "limit": 20}))
             .with_output("fn main() {}")
             .with_output_summary("1 line")
-            .with_duration_ms(5);
-        let rendered = render_card(&tool, &structured_theme());
-        assert!(rendered.contains("✓ Read"), "got:\n{rendered}");
-        assert!(rendered.contains("5ms"), "got:\n{rendered}");
-        assert!(rendered.contains("Input"), "got:\n{rendered}");
-        assert!(rendered.contains("src/main.rs:1-20"), "got:\n{rendered}");
-        assert!(
-            !rendered.contains("Output"),
-            "collapsed read has no output:\n{rendered}"
-        );
+            .with_duration_ms(5),
+        structured_theme(),
+        &["✓ Read", "5ms", "Input", "src/main.rs:1-20"],
+        &["Output"];
+        "structured read card omits the empty output"
+    )]
+    #[test_case(
+        ToolLine::new("bash", json!({"command": "echo hi"}))
+            .with_output("hi")
+            .with_output_summary("hi")
+            .with_duration_ms(50),
+        Theme::default(),
+        &["bash echo hi", "Took 50ms"],
+        &["✓ Bash"];
+        "default theme keeps the legacy layout"
+    )]
+    fn finished_card_layout(tool: ToolLine, theme: Theme, contains: &[&str], absent: &[&str]) {
+        assert_mentions(&render_card(&tool, &theme), contains, absent);
     }
 
     #[test]
@@ -314,17 +308,5 @@ mod tests {
         assert!(rendered.contains("\u{25cf} Bash"), "got:\n{rendered}");
         assert!(!rendered.contains('\u{2713}'), "got:\n{rendered}");
         assert!(rendered.contains("1.500s"), "got:\n{rendered}");
-    }
-
-    #[test]
-    fn default_theme_keeps_legacy_tool_card_layout() {
-        let tool = ToolLine::new("bash", json!({"command": "echo hi"}))
-            .with_output("hi")
-            .with_output_summary("hi")
-            .with_duration_ms(50);
-        let rendered = render_card(&tool, &Theme::default());
-        assert!(rendered.contains("bash echo hi"), "got:\n{rendered}");
-        assert!(rendered.contains("Took 50ms"), "got:\n{rendered}");
-        assert!(!rendered.contains("✓ Bash"), "got:\n{rendered}");
     }
 }

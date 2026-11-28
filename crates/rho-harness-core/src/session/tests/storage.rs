@@ -1,4 +1,7 @@
-use super::{SessionManager, temp_dir};
+use super::{
+    SessionManager, append_malformed_record, new_session, new_session_async, released_session, temp_dir,
+    write_session_file,
+};
 use crate::model::ChatMessage;
 use std::io::Write;
 use test_case::test_case;
@@ -75,7 +78,7 @@ fn session_storage_protects_bad_file_permissions() {
 fn resume_requires_supported_versioned_header(id: &str, body: &str, expected: &str) {
     let dir = temp_dir();
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join(format!("{id}.jsonl")), body.replace("\\n", "\n")).unwrap();
+    write_session_file(&dir, id, &body.replace("\\n", "\n"));
     let error = SessionManager::new(&dir, Some(id)).unwrap_err().to_string();
     assert!(error.contains(expected), "{error}");
 }
@@ -93,8 +96,7 @@ fn missing_and_unknown_sessions_fail_clearly() {
 #[test]
 fn incomplete_tail_record_is_ignored() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     std::fs::OpenOptions::new()
         .append(true)
         .open(&store.file_path)
@@ -107,11 +109,9 @@ fn incomplete_tail_record_is_ignored() {
 #[test]
 fn malformed_committed_records_fail() {
     let bad_dir = temp_dir();
-    let bad = SessionManager::new(&bad_dir, None).unwrap();
-    let (bad_id, bad_path) = (bad.session_id.clone(), bad.file_path.clone());
-    drop(bad);
+    let (bad_id, bad_path) = released_session(&bad_dir);
+    append_malformed_record(&bad_path);
     let mut file = std::fs::OpenOptions::new().append(true).open(&bad_path).unwrap();
-    file.write_all(b"{malformed}\n").unwrap();
     file.write_all(b"{\"record_type\":\"canonical_reset\",\"sequence\":1,\"session_id\":\"ignored\",\"timestamp\":\"2025-01-01T00:00:00Z\"}\n").unwrap();
     let error = SessionManager::new(&bad_dir, Some(&bad_id)).unwrap_err().to_string();
     assert!(error.contains("malformed committed record"));
@@ -252,8 +252,7 @@ async fn every_write_path_rejects_secrets_without_echoing_or_persisting_them() {
 #[tokio::test]
 async fn two_managers_on_a_live_session_share_one_history_and_stay_loadable() {
     let dir = temp_dir();
-    let first = SessionManager::new_async(&dir, None).await.unwrap();
-    let id = first.session_id.clone();
+    let (first, id) = new_session_async(&dir).await;
     first
         .append_messages(&id, vec![ChatMessage::user("one"), ChatMessage::assistant("1")])
         .await

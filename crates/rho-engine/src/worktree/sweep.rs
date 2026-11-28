@@ -179,31 +179,51 @@ async fn sweep_checkouts(common_dir: &Path, checkouts: &Path, known: &BTreeSet<S
 mod tests {
     use super::super::git::test_repo::{create, git, write};
     use super::*;
+    use crate::test_support::TestDir;
+
+    fn sweep_now() -> Policy {
+        Policy {
+            now: Utc::now(),
+            expire_after: EXPIRE_AFTER,
+            orphan_grace: Duration::ZERO,
+        }
+    }
+
+    fn store_in_repo() -> (TestDir, PathBuf, WorktreeStore) {
+        let (dir, root) = create(&[("a.rs", "base\n")]);
+        let store = WorktreeStore::new(dir.join("store"));
+        (dir, root, store)
+    }
+
+    async fn committed_worktree(store: &WorktreeStore, root: &Path, label: &str) -> Worktree {
+        let worktree = store.create(root, label, Some("s1")).await.unwrap().unwrap();
+        write(&worktree.path, "a.rs", "agent\n");
+        worktree.commit().await.unwrap();
+        worktree
+    }
+
+    fn remove_checkout_and_branch(root: &Path, worktree: &Worktree) {
+        git(
+            root,
+            &["worktree", "remove", "--force", &worktree.path.to_string_lossy()],
+        );
+        git(root, &["branch", "-D", &worktree.branch]);
+    }
 
     #[tokio::test]
     async fn sweeping_expires_old_work_and_removes_leftovers_but_keeps_recent_work() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
+        let (_dir, root, store) = store_in_repo();
         let fresh = store.create(&root, "fresh", Some("s1")).await.unwrap().unwrap();
         let mut old = store.create(&root, "old", Some("s0")).await.unwrap().unwrap();
         old.created = Utc::now() - chrono::Duration::hours(25);
         old.save().await.unwrap();
         let no_branch = store.create(&root, "no branch", None).await.unwrap().unwrap();
-        git(
-            &root,
-            &["worktree", "remove", "--force", &no_branch.path.to_string_lossy()],
-        );
-        git(&root, &["branch", "-D", &no_branch.branch]);
+        remove_checkout_and_branch(&root, &no_branch);
         git(&root, &["branch", "rho/wt/crashed-1234"]);
         write(&store.dir.join(repo_key(&fresh.common_dir)), "stray/file", "x");
         let common_dir = fresh.common_dir.clone();
-        let policy = Policy {
-            now: Utc::now(),
-            expire_after: EXPIRE_AFTER,
-            orphan_grace: Duration::ZERO,
-        };
 
-        let report = store.sweep_with(&common_dir, &policy).await;
+        let report = store.sweep_with(&common_dir, &sweep_now()).await;
 
         assert_eq!(
             report.expired.iter().map(|w| w.id.as_str()).collect::<Vec<_>>(),
@@ -225,19 +245,11 @@ mod tests {
 
     #[tokio::test]
     async fn unreadable_metadata_protects_its_worktree_from_the_sweep() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
-        let worktree = store.create(&root, "damaged", Some("s1")).await.unwrap().unwrap();
-        write(&worktree.path, "a.rs", "agent\n");
-        worktree.commit().await.unwrap();
+        let (_dir, root, store) = store_in_repo();
+        let worktree = committed_worktree(&store, &root, "damaged").await;
         std::fs::write(worktree.meta_path(), "{\"id\": \"trunc").unwrap();
-        let policy = Policy {
-            now: Utc::now(),
-            expire_after: EXPIRE_AFTER,
-            orphan_grace: Duration::ZERO,
-        };
 
-        let report = store.sweep_with(&worktree.common_dir, &policy).await;
+        let report = store.sweep_with(&worktree.common_dir, &sweep_now()).await;
 
         assert_eq!(report.unreadable, [worktree.meta_path()]);
         assert_eq!(report.leftovers, 0);
@@ -248,8 +260,7 @@ mod tests {
 
     #[tokio::test]
     async fn saving_metadata_leaves_no_temporary_files_and_replaces_the_old_file() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
+        let (_dir, root, store) = store_in_repo();
         let mut worktree = store.create(&root, "saved", Some("s1")).await.unwrap().unwrap();
         worktree.label = "renamed".into();
         worktree.save().await.unwrap();
@@ -264,11 +275,8 @@ mod tests {
 
     #[tokio::test]
     async fn a_cleared_checkout_is_recreated_from_its_branch() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
-        let worktree = store.create(&root, "swept", Some("s1")).await.unwrap().unwrap();
-        write(&worktree.path, "a.rs", "agent\n");
-        worktree.commit().await.unwrap();
+        let (_dir, root, store) = store_in_repo();
+        let worktree = committed_worktree(&store, &root, "swept").await;
         std::fs::remove_dir_all(&worktree.path).unwrap();
 
         let found = store.find(&root, &worktree.id).await.unwrap();
@@ -280,11 +288,8 @@ mod tests {
 
     #[tokio::test]
     async fn concurrent_finds_of_a_cleared_checkout_keep_the_branch_and_its_commits() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
-        let worktree = store.create(&root, "swept", Some("s1")).await.unwrap().unwrap();
-        write(&worktree.path, "a.rs", "agent\n");
-        worktree.commit().await.unwrap();
+        let (_dir, root, store) = store_in_repo();
+        let worktree = committed_worktree(&store, &root, "swept").await;
         std::fs::remove_dir_all(&worktree.path).unwrap();
 
         let (a, b) = tokio::join!(store.find(&root, &worktree.id), store.find(&root, &worktree.id));
@@ -296,14 +301,9 @@ mod tests {
 
     #[tokio::test]
     async fn finding_a_worktree_whose_branch_is_gone_drops_its_stale_metadata() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
+        let (_dir, root, store) = store_in_repo();
         let worktree = store.create(&root, "gone", Some("s1")).await.unwrap().unwrap();
-        git(
-            &root,
-            &["worktree", "remove", "--force", &worktree.path.to_string_lossy()],
-        );
-        git(&root, &["branch", "-D", &worktree.branch]);
+        remove_checkout_and_branch(&root, &worktree);
 
         assert!(store.find(&root, &worktree.id).await.is_none());
         assert!(!worktree.meta_path().exists());
@@ -311,8 +311,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_worktree_that_cannot_be_finished_is_rolled_back() {
-        let (dir, root) = create(&[("a.rs", "base\n")]);
-        let store = WorktreeStore::new(dir.join("store"));
+        let (_dir, root, store) = store_in_repo();
         let common_dir = PathBuf::from(git(&root, &["rev-parse", "--path-format=absolute", "--git-common-dir"]));
         std::fs::create_dir_all(common_dir.join("rho")).unwrap();
         std::fs::write(common_dir.join("rho").join("worktrees"), "not a directory").unwrap();

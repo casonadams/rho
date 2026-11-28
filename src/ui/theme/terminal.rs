@@ -80,12 +80,16 @@ fn mix(a: u8, b: u8, percent: u32) -> u8 {
     (i32::from(a) + (i32::from(b) - i32::from(a)) * percent as i32 / 100) as u8
 }
 
+fn mix_rgb(from: anstyle::RgbColor, to: anstyle::RgbColor, percent: u32) -> anstyle::RgbColor {
+    anstyle::RgbColor(
+        mix(from.0, to.0, percent),
+        mix(from.1, to.1, percent),
+        mix(from.2, to.2, percent),
+    )
+}
+
 pub(crate) fn blend_fill(fg: anstyle::RgbColor, bg: anstyle::RgbColor) -> anstyle::Style {
-    let blended = anstyle::RgbColor(
-        mix(bg.0, fg.0, FG_TINT_PERCENT),
-        mix(bg.1, fg.1, FG_TINT_PERCENT),
-        mix(bg.2, fg.2, FG_TINT_PERCENT),
-    );
+    let blended = mix_rgb(bg, fg, FG_TINT_PERCENT);
     anstyle::Style::new().bg_color(Some(anstyle::Color::Rgb(blended)))
 }
 
@@ -98,7 +102,7 @@ pub(crate) fn dimmed_foreground(fg: anstyle::RgbColor, bg: anstyle::RgbColor, is
     } else {
         DIM_TINT_PERCENT_DARK
     };
-    let dimmed = anstyle::RgbColor(mix(fg.0, bg.0, tint), mix(fg.1, bg.1, tint), mix(fg.2, bg.2, tint));
+    let dimmed = mix_rgb(fg, bg, tint);
     anstyle::Style::new().fg_color(Some(anstyle::Color::Rgb(dimmed)))
 }
 
@@ -128,10 +132,7 @@ mod tests {
     #[test_case(RgbColor(0x33, 0x33, 0x33), RgbColor(0xfd, 0xfd, 0xfd), Ordering::Less; "light")]
     fn block_fill_moves_from_background_toward_foreground(fg: RgbColor, bg: RgbColor, toward: Ordering) {
         let fill = fill_rgb(blend_fill(fg, bg));
-        assert_eq!(
-            fill,
-            RgbColor(mix(bg.0, fg.0, 12), mix(bg.1, fg.1, 12), mix(bg.2, fg.2, 12))
-        );
+        assert_eq!(fill, mix_rgb(bg, fg, 12));
         for (channel, base) in [(fill.0, bg.0), (fill.1, bg.1), (fill.2, bg.2)] {
             assert_eq!(channel.cmp(&base), toward);
         }

@@ -3,6 +3,7 @@ use crate::ui::markdown::highlight::highlight_code_line;
 use crate::ui::markdown::renderer::MarkdownRenderer;
 use crate::ui::markdown::{CodeHighlighter, render_inline_elements};
 use crate::ui::theme::Theme;
+use rho_test_support::assert_mentions;
 use test_case::test_case;
 
 #[test_case("This is **important** text", &["important", "\x1b[1m"], &["**"]; "bold")]
@@ -12,14 +13,7 @@ use test_case::test_case;
 #[test_case("<!-- AGENT_RUN_COMPLETE -->", &["<!-- AGENT_RUN_COMPLETE -->"], &[]; "html comment")]
 #[test_case("<custom-tag>data</custom-tag>", &["<custom-tag>", "data", "</custom-tag>"], &[]; "custom tag")]
 fn inline_elements_render_styles_and_keep_literal_markup(input: &str, contains: &[&str], absent: &[&str]) {
-    let theme = Theme::default();
-    let rendered = render_inline_elements(input, &theme);
-    for item in contains {
-        assert!(rendered.contains(item), "{item:?} missing from {rendered:?}");
-    }
-    for item in absent {
-        assert!(!rendered.contains(item), "{item:?} found in {rendered:?}");
-    }
+    assert_mentions(&render_inline_elements(input, &Theme::default()), contains, absent);
 }
 
 #[test]
@@ -97,65 +91,28 @@ fn flushed_unclosed_fence_matches_newline_terminated_rendering() {
     assert_eq!(streaming, complete);
 }
 
-#[test]
-fn test_leading_blank_lines_are_stripped() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let out = md.render_token("\n\n\nHello world\n", &theme);
-    assert_eq!(out, "Hello world\n");
+fn render_token(text: &str) -> String {
+    MarkdownRenderer::new().render_token(text, &Theme::default())
 }
 
-#[test]
-fn test_consecutive_blank_lines_are_collapsed() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let text = "Paragraph one\n\n\n\n\nParagraph two\n";
-    let out = md.render_token(text, &theme);
-    assert_eq!(out, "Paragraph one\n\nParagraph two\n");
+#[test_case("\n\n\nHello world\n", "Hello world\n"; "leading blank lines are stripped")]
+#[test_case("Paragraph one\n\n\n\n\nParagraph two\n", "Paragraph one\n\nParagraph two\n"; "consecutive blank lines are collapsed")]
+fn blank_lines_are_normalized(text: &str, expected: &str) {
+    assert_eq!(render_token(text), expected);
 }
 
 #[test]
 fn test_header_at_start_has_no_leading_blank_line() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let out = md.render_token("# Introduction\nSome text\n", &theme);
+    let out = render_token("# Introduction\nSome text\n");
     assert!(!out.starts_with('\n'));
     assert!(out.contains("Introduction"));
 }
 
-#[test]
-fn test_header_preceded_by_prose_inserts_single_blank_line() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let text = "First paragraph\n# Heading\nSecond paragraph\n";
-    let out = md.render_token(text, &theme);
-    assert!(out.contains("First paragraph\n\n"));
-    assert!(out.contains("Heading"));
-}
-
-#[test]
-fn test_header_preceded_by_blank_line_does_not_double_space() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let text = "First paragraph\n\n# Heading\nSecond paragraph\n";
-    let out = md.render_token(text, &theme);
-    assert!(!out.contains("\n\n\n"));
-    assert!(out.contains("First paragraph\n\n"));
-}
-
-#[test]
-fn test_code_fence_spacing_is_normalized() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let text = "Intro text\n```rust\nlet x = 1;\n```\nOutro text\n";
-    let out = md.render_token(text, &theme);
-    assert!(out.contains("Intro text\n\n"));
+#[test_case("First paragraph\n# Heading\nSecond paragraph\n", &["First paragraph\n\n", "Heading"], &[]; "header after prose inserts a single blank line")]
+#[test_case("First paragraph\n\n# Heading\nSecond paragraph\n", &["First paragraph\n\n"], &["\n\n\n"]; "header after a blank line does not double space")]
+#[test_case("Intro text\n```rust\nlet x = 1;\n```\nOutro text\n", &["Intro text\n\n"], &[]; "code fence spacing is normalized")]
+fn blocks_are_separated_by_a_single_blank_line(text: &str, contains: &[&str], absent: &[&str]) {
+    assert_mentions(&render_token(text), contains, absent);
 }
 
 #[test]
@@ -286,14 +243,8 @@ fn streamed_chunks_render_split_markdown() {
         }
         if case.table {
             assert_table_contains(&out, case.contains);
-        } else {
-            for item in case.contains {
-                assert!(out.contains(item), "{item:?} missing from {out:?}");
-            }
         }
-        for item in case.absent {
-            assert!(!out.contains(item), "{item:?} found in {out:?}");
-        }
+        assert_mentions(&out, case.contains, case.absent);
     }
 }
 
@@ -329,11 +280,7 @@ fn assert_table_contains(out: &str, items: &[&str]) {
 
 #[test]
 fn test_table_rendering() {
-    let theme = Theme::default();
-    let mut md = MarkdownRenderer::new();
-
-    let chunk = "| Category | Details |\n|---|---|\n| Architecture | Linear Loop |\n\n";
-    let out = md.render_token(chunk, &theme);
+    let out = render_token("| Category | Details |\n|---|---|\n| Architecture | Linear Loop |\n\n");
     assert_table_contains(&out, &["Category", "Details", "Architecture", "Linear Loop"]);
 }
 

@@ -1,7 +1,7 @@
 use super::super::tree::TreeNodeKind;
 use super::{
-    LEGACY_V2_ID, LEGACY_V2_SESSION, SessionEventKind, SessionManager, complete_tool_turn, legacy_v2_turns, temp_dir,
-    tool_round,
+    LEGACY_V2_ID, LEGACY_V2_SESSION, SessionEventKind, SessionManager, dangling_tool_turn, legacy_v2_turns,
+    new_session, temp_dir, tool_round, write_session_file,
 };
 use crate::model::ChatMessage;
 use crate::session::format::inject_write_hook;
@@ -21,8 +21,7 @@ async fn promoted_turn(store: &SessionManager, n: usize) -> Vec<ChatMessage> {
 #[tokio::test]
 async fn promoted_turns_reload_to_the_same_tree() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     let mut turns = Vec::new();
     for n in 1..=3 {
         turns.push(promoted_turn(&store, n).await);
@@ -68,9 +67,7 @@ const UPGRADED_V2_HEADER: &str =
     r#"{"record_type":"header","version":3,"session_id":"legacy-v2","created_at":"2026-01-02T03:04:05Z"}"#;
 
 fn write_legacy_v2(dir: &std::path::Path) -> std::path::PathBuf {
-    let path = dir.join(format!("{LEGACY_V2_ID}.jsonl"));
-    std::fs::write(&path, LEGACY_V2_SESSION).unwrap();
-    path
+    write_session_file(dir, LEGACY_V2_ID, LEGACY_V2_SESSION)
 }
 
 fn legacy_v2_records() -> &'static str {
@@ -154,8 +151,7 @@ async fn an_interrupted_upgrade_leaves_the_version_2_file_intact() {
 async fn setup_checkpoint(store: &SessionManager, id: &str) -> Vec<ChatMessage> {
     let msgs = vec![ChatMessage::user("earlier"), ChatMessage::assistant("answer")];
     let _ = store.append_messages(id, msgs).await;
-    let mut checkpoint = complete_tool_turn(&["call-1", "call-2"]);
-    checkpoint.pop();
+    let checkpoint = tool_round("read files", &["call-1", "call-2"]);
     let _ = store.save_checkpoint(checkpoint.clone()).await;
     checkpoint
 }
@@ -180,8 +176,7 @@ async fn promote_and_verify(dir: &std::path::Path, id: &str, checkpoint: Vec<Cha
 #[tokio::test]
 async fn budget_checkpoint_resumes_and_promotes_atomically_after_success() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     let checkpoint = setup_checkpoint(&store, &id).await;
     drop(store);
     promote_and_verify(&dir, &id, checkpoint).await;
@@ -191,9 +186,7 @@ async fn budget_checkpoint_resumes_and_promotes_atomically_after_success() {
 async fn budget_checkpoint_rejects_dangling_tools_and_credentials() {
     let dir = temp_dir();
     let store = SessionManager::new_with_secrets(&dir, None, vec!["credential-sentinel".to_string()]).unwrap();
-    let mut dangling = complete_tool_turn(&["call-1"]);
-    dangling.truncate(2);
-    assert!(store.save_checkpoint(dangling).await.is_err());
+    assert!(store.save_checkpoint(dangling_tool_turn()).await.is_err());
     let error = store
         .save_checkpoint(vec![ChatMessage::user("credential-sentinel")])
         .await
@@ -211,13 +204,9 @@ async fn budget_checkpoint_rejects_dangling_tools_and_credentials() {
 #[tokio::test]
 async fn extended_checkpoints_append_batches_and_survive_reload() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
-    let mut first = complete_tool_turn(&["call-1"]);
-    first.pop();
-    let mut second = complete_tool_turn(&["call-2"]);
-    second.pop();
-    let second = second.split_off(1);
+    let (store, id) = new_session(&dir);
+    let first = tool_round("read files", &["call-1"]);
+    let second = tool_round("read files", &["call-2"]).split_off(1);
 
     store.extend_checkpoint(first.clone()).await.unwrap();
     store.extend_checkpoint(second.clone()).await.unwrap();
@@ -244,9 +233,7 @@ async fn extended_checkpoints_append_batches_and_survive_reload() {
 async fn checkpoint_extensions_reject_dangling_tool_calls() {
     let dir = temp_dir();
     let store = SessionManager::new(&dir, None).unwrap();
-    let mut dangling = complete_tool_turn(&["call-1"]);
-    dangling.truncate(2);
-    assert!(store.extend_checkpoint(dangling).await.is_err());
+    assert!(store.extend_checkpoint(dangling_tool_turn()).await.is_err());
     assert!(store.extend_checkpoint(Vec::new()).await.is_err());
     assert!(store.load_checkpoint().await.unwrap().is_none());
 }
@@ -270,8 +257,7 @@ async fn assert_resumed_count(dir: &std::path::Path, id: &str) {
 
 async fn verify_cancellation_boundary(boundary: &str) {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     append_cancellation_event(&store, boundary).await;
     drop(store);
     resume_and_append(&dir, &id).await;

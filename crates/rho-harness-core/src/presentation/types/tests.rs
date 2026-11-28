@@ -1,4 +1,5 @@
 use super::*;
+use test_case::test_case;
 
 #[test]
 fn test_option_layout_default_is_vertical() {
@@ -18,27 +19,12 @@ fn test_option_layout_serde_roundtrip() {
     assert_eq!(parsed_vert, OptionLayout::Vertical);
 }
 
-#[test]
-fn test_interaction_prompt_deserialization_defaults_layout_to_vertical() {
-    let json_data = r#"{
-        "title": "Perm",
-        "body": "test",
-        "options": []
-    }"#;
-    let prompt: InteractionPrompt = serde_json::from_str(json_data).unwrap();
-    assert_eq!(prompt.option_layout, OptionLayout::Vertical);
-}
-
-#[test]
-fn test_interaction_prompt_deserialization_respects_horizontal() {
-    let json_data = r#"{
-        "title": "Perm",
-        "body": "test",
-        "options": [],
-        "option_layout": "horizontal"
-    }"#;
-    let prompt: InteractionPrompt = serde_json::from_str(json_data).unwrap();
-    assert_eq!(prompt.option_layout, OptionLayout::Horizontal);
+#[test_case("", OptionLayout::Vertical; "defaults layout to vertical")]
+#[test_case(r#", "option_layout": "horizontal""#, OptionLayout::Horizontal; "respects horizontal")]
+fn test_interaction_prompt_deserialization_layout(layout_field: &str, expected: OptionLayout) {
+    let json_data = format!(r#"{{"title": "Perm", "body": "test", "options": []{layout_field}}}"#);
+    let prompt: InteractionPrompt = serde_json::from_str(&json_data).unwrap();
+    assert_eq!(prompt.option_layout, expected);
 }
 
 #[test]

@@ -58,25 +58,23 @@ impl GeminiClient {
         format!("{}/models/{model}:streamGenerateContent?alt=sse", self.base_url)
     }
 
-    fn headers(&self) -> Result<HeaderMap, HttpFailure> {
-        let mut headers = HeaderMap::new();
-        headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        headers.insert(ACCEPT, HeaderValue::from_static("text/event-stream"));
-        headers.insert(
-            "x-goog-api-key",
-            header_value(self.api_key.trim(), "The Gemini API key")?,
-        );
-        Ok(headers)
-    }
-
     async fn open_stream(&self, request: &ModelCompletionRequest) -> HttpResult {
         let body = build_request_body(
             &self.model,
             request.effective_thinking(self.thinking_level.as_deref()),
             request,
         );
-        post_json_checked(&self.stream_url(), self.headers()?, &body).await
+        let headers = gemini_headers(&self.api_key, "text/event-stream")?;
+        post_json_checked(&self.stream_url(), headers, &body).await
     }
+}
+
+pub(crate) fn gemini_headers(api_key: &str, accept: &'static str) -> Result<HeaderMap, HttpFailure> {
+    let mut headers = HeaderMap::new();
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(ACCEPT, HeaderValue::from_static(accept));
+    headers.insert("x-goog-api-key", header_value(api_key.trim(), "The Gemini API key")?);
+    Ok(headers)
 }
 
 fn friendly_error(status: Option<u16>, body: &str) -> String {
@@ -121,9 +119,7 @@ mod tests {
     #[test]
     fn debug_redacts_api_key() {
         let client = GeminiClient::new("AIza-super-secret", "gemini-4-neon");
-        let debug = format!("{client:?}");
-        assert!(!debug.contains("AIza-super-secret"), "{debug}");
-        assert!(debug.contains("gemini-4-neon"));
+        crate::test_support::assert_debug_redacts(&client, "AIza-super-secret", "gemini-4-neon");
     }
 
     #[tokio::test]

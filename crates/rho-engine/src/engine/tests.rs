@@ -464,12 +464,7 @@ async fn context_limit_uses_the_providers_listed_window() {
         model: "glm-5.3-flash".to_string(),
         ..config
     };
-    let catalog = crate::provider::ModelCatalog::default();
-    let model = crate::provider::discovery::DiscoveredModel {
-        context_tokens: Some(1_048_576),
-        ..crate::provider::discovery::DiscoveredModel::new("glm-5.3-flash", "GLM", "")
-    };
-    catalog.set("ollama-cloud", crate::provider::ProviderModels::Ready(vec![model]));
+    let catalog = crate::test_support::catalog_with("ollama-cloud", "glm-5.3-flash", 1_048_576);
     let mut auth_store = AuthStore::load(&config.auth_file).unwrap_or_default();
     auth_store.set_key("ollama-cloud", "test-key-not-real").unwrap();
     let engine = builder::AgentEngineBuilder::new(config.clone(), auth_store)

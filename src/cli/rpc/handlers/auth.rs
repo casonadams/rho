@@ -128,18 +128,9 @@ pub(crate) async fn handle_node_session_auth_cmd<W: tokio::io::AsyncWrite + Unpi
     ctx: &mut RpcDaemonContext<'_, W>,
 ) -> Result<bool> {
     match cmd {
-        RpcCommand::GetNodeInfo => {
-            handle_node_info_cmd(req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::CreateSession { workspace } => {
-            handle_create_session_cmd(workspace.clone(), req_id, ctx).await?;
-            Ok(true)
-        }
-        RpcCommand::AuthLogin { provider } => {
-            handle_auth_login_cmd(provider.clone(), req_id, ctx).await?;
-            Ok(true)
-        }
+        RpcCommand::GetNodeInfo => handle_node_info_cmd(req_id, ctx).await?,
+        RpcCommand::CreateSession { workspace } => handle_create_session_cmd(workspace.clone(), req_id, ctx).await?,
+        RpcCommand::AuthLogin { provider } => handle_auth_login_cmd(provider.clone(), req_id, ctx).await?,
         RpcCommand::AuthInput {
             interaction_id,
             secret_value,
@@ -153,14 +144,13 @@ pub(crate) async fn handle_node_session_auth_cmd<W: tokio::io::AsyncWrite + Unpi
                 ctx,
             )
             .await?;
-            Ok(true)
         }
         RpcCommand::SetApiKey { provider, api_key } => {
             handle_set_api_key_cmd(provider.clone(), api_key.clone(), req_id, ctx).await?;
-            Ok(true)
         }
-        _ => Ok(false),
+        _ => return Ok(false),
     }
+    Ok(true)
 }
 
 #[cfg(test)]

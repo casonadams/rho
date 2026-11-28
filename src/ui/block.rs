@@ -251,26 +251,21 @@ impl BlockFormat {
         self.render_lines(&lines)
     }
 
-    pub fn render_styled(&self, content: &str) -> String {
-        let inner_width = self.inner_width();
+    fn wrap_styled(&self, line: &str) -> Vec<String> {
         let wrap_style = match self.mode {
             BlockMode::Fill | BlockMode::Divider => self.style,
             BlockMode::Border => Style::new(),
         };
-        let lines: Vec<String> = content
-            .lines()
-            .flat_map(|line| wrap_styled_line(line, inner_width, wrap_style))
-            .collect();
+        wrap_styled_line(line, self.inner_width(), wrap_style)
+    }
+
+    pub fn render_styled(&self, content: &str) -> String {
+        let lines: Vec<String> = content.lines().flat_map(|line| self.wrap_styled(line)).collect();
         self.render_lines(&lines)
     }
 
     pub fn render_line(&self, content: &str) -> String {
-        let inner_width = self.inner_width();
-        let wrap_style = match self.mode {
-            BlockMode::Fill | BlockMode::Divider => self.style,
-            BlockMode::Border => Style::new(),
-        };
-        let lines = wrap_styled_line(content, inner_width, wrap_style);
+        let lines = self.wrap_styled(content);
         let mut rendered = self.render_lines(&lines);
         rendered.pop();
         rendered
@@ -418,14 +413,19 @@ mod tests {
         }
     }
 
+    fn rows_of_width(rendered: &str, count: usize, width: usize) -> Vec<&str> {
+        let lines: Vec<&str> = rendered.lines().collect();
+        assert_eq!(lines.len(), count, "{rendered:?}");
+        assert_rows_width(rendered, width);
+        lines
+    }
+
     #[test]
     fn plain_blocks_wrap_and_pad_to_the_requested_width() {
         let rendered = BlockFormat::new(background(), 6)
             .with_vertical_padding()
             .render_plain("abcdefghij");
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 5);
-        assert_rows_width(&rendered, 6);
+        rows_of_width(&rendered, 5, 6);
         assert!(rendered.contains("abcd"));
         assert!(rendered.contains("efgh"));
         assert!(rendered.contains("ij"));
@@ -434,9 +434,7 @@ mod tests {
     #[test]
     fn styled_blocks_wrap_to_full_width_and_preserve_active_color() {
         let rendered = BlockFormat::new(background(), 8).render_styled("\x1b[36mabcdefghijkl\x1b[0m");
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert_rows_width(&rendered, 8);
+        let lines = rows_of_width(&rendered, 2, 8);
         assert!(lines[0].starts_with("\x1b[40m \x1b[36m"));
         assert!(lines[1].contains("\x1b[36mghijkl"));
     }
@@ -449,22 +447,13 @@ mod tests {
         assert!(rendered.ends_with("\x1b[0m"));
     }
 
-    fn assert_lines_padded_and_styled(lines: &[&str], width: usize, bg: &str) {
-        for line in lines {
-            assert_eq!(visible_width(line), width);
-            assert!(line.starts_with(bg));
-        }
-    }
-
     #[test]
     fn multiline_styled_blocks_preserve_background_across_resets_and_blank_lines() {
         let content = "\x1b[1m\x1b[31mbold red\x1b[0m\n\n\x1b[32m+ line 2\x1b[0m extra";
         let rendered = BlockFormat::new(background(), 24)
             .with_vertical_padding()
             .render_styled(content);
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 5);
-        assert_lines_padded_and_styled(&lines, 24, "\x1b[40m");
+        let lines = rows_of_width(&rendered, 5, 24);
         for line in &lines {
             assert!(line.starts_with("\x1b[40m "));
         }
@@ -477,9 +466,7 @@ mod tests {
         let rendered = BlockFormat::divider(background(), border_style, 20)
             .with_vertical_padding()
             .render_styled("\x1b[32mok\x1b[0m text");
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 3);
-        assert_rows_width(&rendered, 20);
+        let lines = rows_of_width(&rendered, 3, 20);
         assert_eq!(strip_ansi(lines[0]), "─".repeat(20));
         assert_eq!(strip_ansi(lines[2]), "─".repeat(20));
         assert!(lines[1].starts_with("\x1b[40m \x1b[32mok\x1b[0m\x1b[40m text"));
@@ -507,14 +494,10 @@ mod tests {
     fn border_blocks_render_styled_content_and_handle_narrow_widths() {
         let border_style = ansi_fg(AnsiColor::Blue);
         let rendered = BlockFormat::border(border_style, 10).render_styled("\x1b[32mok\x1b[0m");
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 3);
-        assert_rows_width(&rendered, 10);
+        rows_of_width(&rendered, 3, 10);
 
         let narrow = BlockFormat::border(border_style, 2).render_plain("x");
-        let narrow_lines: Vec<&str> = narrow.lines().collect();
-        assert_eq!(narrow_lines.len(), 3);
-        assert_rows_width(&narrow, 2);
+        rows_of_width(&narrow, 3, 2);
     }
 
     #[test]
@@ -526,23 +509,19 @@ mod tests {
         assert!(lines[1].contains("\x1b[27m\x1b[0m"));
     }
 
-    #[test]
-    fn plain_blocks_wrap_sentences_on_word_boundaries() {
-        let rendered = BlockFormat::new(background(), 16).render_plain("alpha beta gamma delta");
+    #[test_case(BlockFormat::render_plain, "alpha beta gamma delta", ["alpha beta", "gamma delta"]; "plain")]
+    #[test_case(
+        BlockFormat::render_styled,
+        "\x1b[32mfirst second third fourth\x1b[0m",
+        ["\x1b[32mfirst second", "\x1b[32mthird fourth\x1b[0m"];
+        "styled"
+    )]
+    fn blocks_wrap_on_word_boundaries(render: fn(&BlockFormat, &str) -> String, content: &str, expected: [&str; 2]) {
+        let rendered = render(&BlockFormat::new(background(), 16), content);
         let lines: Vec<&str> = rendered.lines().collect();
         assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("alpha beta"));
-        assert!(lines[1].contains("gamma delta"));
-    }
-
-    #[test]
-    fn styled_blocks_wrap_on_word_boundaries_and_preserve_style() {
-        let content = "\x1b[32mfirst second third fourth\x1b[0m";
-        let rendered = BlockFormat::new(background(), 16).render_styled(content);
-        let lines: Vec<&str> = rendered.lines().collect();
-        assert_eq!(lines.len(), 2);
-        assert!(lines[0].contains("\x1b[32mfirst second"));
-        assert!(lines[1].contains("\x1b[32mthird fourth\x1b[0m"));
+        assert!(lines[0].contains(expected[0]));
+        assert!(lines[1].contains(expected[1]));
     }
 
     #[test]

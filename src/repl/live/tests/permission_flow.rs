@@ -1,7 +1,5 @@
 use crate::ui::interactive::NullBackend;
-use crate::ui::interactive::{
-    InteractionPrompt, InteractionResponder, InteractionResponse, OptionLayout, TerminalController, UiEvent,
-};
+use crate::ui::interactive::{InteractionPrompt, InteractionResponse, OptionLayout, TerminalController, UiEvent};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use rho_engine::permission::prompt::build_permission_prompt;
 use serde_json::json;
@@ -16,17 +14,8 @@ struct PermDriver {
 impl PermDriver {
     fn new(prompt: InteractionPrompt) -> Self {
         let mut controller = crate::repl::test_controller();
-        let (tx, rx) = oneshot::channel();
         let mut pending = None;
-        super::super::modal::install_interaction(
-            &mut controller,
-            UiEvent::Interaction {
-                prompt,
-                responder: InteractionResponder { responder: tx },
-            },
-            &mut pending,
-        )
-        .unwrap();
+        let rx = crate::repl::install_test_interaction(&mut controller, prompt, &mut pending);
         controller.redraw().unwrap();
         Self {
             controller,
@@ -36,12 +25,7 @@ impl PermDriver {
     }
 
     fn send(&mut self, code: KeyCode) {
-        let _ = super::super::modal::handle_modal_key(
-            &mut self.controller,
-            KeyEvent::new(code, KeyModifiers::NONE),
-            &mut self.pending,
-        )
-        .unwrap();
+        self.send_key(KeyEvent::new(code, KeyModifiers::NONE));
     }
 
     fn send_key(&mut self, key: KeyEvent) {
@@ -180,14 +164,15 @@ fn test_permission_prompt_deny_flow_with_reason() {
 #[test]
 fn test_permission_prompt_scroll_multiline_body() {
     let mut driver = PermDriver::new(sample_multiline_prompt());
-    driver.send(KeyCode::Down);
-    assert_eq!(driver.controller.state().active_modal().unwrap().body_scroll, 1);
-    driver.send(KeyCode::Char('j'));
-    assert_eq!(driver.controller.state().active_modal().unwrap().body_scroll, 2);
-    driver.send(KeyCode::Up);
-    assert_eq!(driver.controller.state().active_modal().unwrap().body_scroll, 1);
-    driver.send(KeyCode::Char('k'));
-    assert_eq!(driver.controller.state().active_modal().unwrap().body_scroll, 0);
+    for (code, expected) in [
+        (KeyCode::Down, 1),
+        (KeyCode::Char('j'), 2),
+        (KeyCode::Up, 1),
+        (KeyCode::Char('k'), 0),
+    ] {
+        driver.send(code);
+        assert_eq!(driver.controller.state().active_modal().unwrap().body_scroll, expected);
+    }
 }
 
 #[test]
@@ -289,13 +274,10 @@ fn test_permission_prompt_paste_in_edit_flow() {
 
     driver.send(KeyCode::Enter);
     assert!(driver.controller.state().active_modal().is_none());
-    match driver.rx.try_recv().unwrap() {
-        InteractionResponse::SelectedWithInput { index, text } => {
-            assert_eq!(index, 1);
-            assert_eq!(text, "echo pasted_command");
-        }
-        other => panic!("expected SelectedWithInput, got {other:?}"),
-    }
+    assert_eq!(
+        selected_with_input(driver.rx.try_recv().unwrap()),
+        (1, "echo pasted_command".to_string())
+    );
 }
 
 #[test]
@@ -312,13 +294,9 @@ fn test_permission_prompt_paste_in_select_mode_on_always() {
 
     driver.send(KeyCode::Enter);
     assert!(driver.controller.state().active_modal().is_none());
-    match driver.rx.try_recv().unwrap() {
-        InteractionResponse::SelectedWithInput { index, text } => {
-            assert_eq!(index, 2);
-            assert!(text.contains("custom_pattern *"));
-        }
-        other => panic!("expected SelectedWithInput, got {other:?}"),
-    }
+    let (index, text) = selected_with_input(driver.rx.try_recv().unwrap());
+    assert_eq!(index, 2);
+    assert!(text.contains("custom_pattern *"));
 }
 
 #[test]
@@ -335,13 +313,7 @@ fn test_permission_prompt_large_paste_expanded_on_submit() {
     driver.paste(&big_paste);
 
     driver.send(KeyCode::Enter);
-    match driver.rx.try_recv().unwrap() {
-        InteractionResponse::SelectedWithInput { index, text } => {
-            assert_eq!(index, 1);
-            assert_eq!(text, big_paste);
-        }
-        other => panic!("expected SelectedWithInput, got {other:?}"),
-    }
+    assert_eq!(selected_with_input(driver.rx.try_recv().unwrap()), (1, big_paste));
 }
 
 #[test]

@@ -485,6 +485,12 @@ mod tests {
         serde_json::from_str(&result.content).unwrap()
     }
 
+    async fn submit(answers: Value, args: Value) -> (Value, Vec<A2uiModalRequest>) {
+        let presenter = MockPresenter::returning(Some(submitted(json!({ "answers": answers }))));
+        let result = AskTool::new(presenter.clone()).execute(args).await.unwrap();
+        (output_of(&result), presenter.requests())
+    }
+
     #[tokio::test]
     async fn validation_rejects_empty_and_over_limit_inputs() {
         let tool = AskTool::new(MockPresenter::returning(None));
@@ -524,23 +530,18 @@ mod tests {
 
     #[tokio::test]
     async fn answers_reach_questions_whatever_ids_the_model_chose() {
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": { "q1": "first", "q2": "second", "q3": "third" }
-        }))));
-        let tool = AskTool::new(presenter);
-
-        let result = tool
-            .execute(json!({
+        let (output, _) = submit(
+            json!({ "q1": "first", "q2": "second", "q3": "third" }),
+            json!({
                 "questions": [
                     { "id": "path/to~x", "question": "Where?" },
                     { "id": "x", "question": "What?" },
                     { "id": "x_other", "question": "Else?" }
                 ]
-            }))
-            .await
-            .unwrap();
+            }),
+        )
+        .await;
 
-        let output = output_of(&result);
         let answers: Vec<(&str, &str)> = output["answers"]
             .as_array()
             .unwrap()
@@ -552,13 +553,9 @@ mod tests {
 
     #[tokio::test]
     async fn recommended_suffix_is_shown_in_modal_and_stripped_from_response() {
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": { "q1": "1" }
-        }))));
-        let tool = AskTool::new(presenter.clone());
-
-        let result = tool
-            .execute(json!({
+        let (output, requests) = submit(
+            json!({ "q1": "1" }),
+            json!({
                 "questions": [{
                     "question": "Database?",
                     "choices": [
@@ -567,16 +564,14 @@ mod tests {
                     ],
                     "recommended": 1
                 }]
-            }))
-            .await
-            .unwrap();
+            }),
+        )
+        .await;
 
-        let requests = presenter.requests();
         let options = choice_picker_options(&requests[0]);
         assert_eq!(options[0].label, BoundString::literal("SQLite"));
         assert_eq!(options[1].label, BoundString::literal("PostgreSQL (Recommended)"));
 
-        let output = output_of(&result);
         assert_eq!(output["outcome"], "submitted");
         assert_eq!(output["answers"][0]["status"], "answered");
         assert_eq!(output["answers"][0]["selected_index"], 1);
@@ -588,13 +583,9 @@ mod tests {
     async fn secret_redaction_and_collision_disambiguation_map_back_to_raw_choice() {
         let raw_a = "sk-ant-api03-abcdefghijklmnop123456";
         let raw_b = "sk-ant-api03-zyxwvutsrqponmlk987654";
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": { "q1": "1" }
-        }))));
-        let tool = AskTool::new(presenter.clone());
-
-        let result = tool
-            .execute(json!({
+        let (output, requests) = submit(
+            json!({ "q1": "1" }),
+            json!({
                 "questions": [{
                     "question": "Which key?",
                     "choices": [
@@ -602,33 +593,23 @@ mod tests {
                         { "label": raw_b }
                     ]
                 }]
-            }))
-            .await
-            .unwrap();
+            }),
+        )
+        .await;
 
-        let requests = presenter.requests();
         let options = choice_picker_options(&requests[0]);
         assert_eq!(options[0].label, BoundString::literal("[REDACTED] (Recommended)"));
         assert_eq!(options[1].label, BoundString::literal("[REDACTED] (2)"));
 
-        let output = output_of(&result);
         assert_eq!(output["answers"][0]["selected_index"], 1);
         assert_eq!(output["answers"][0]["user_response"], raw_b);
     }
 
     #[tokio::test]
     async fn other_and_free_text_questions_return_custom_text() {
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": {
-                "q1": "__other__",
-                "q1_other": "DuckDB",
-                "q2": "us-east-1"
-            }
-        }))));
-        let tool = AskTool::new(presenter);
-
-        let result = tool
-            .execute(json!({
+        let (output, _) = submit(
+            json!({ "q1": "__other__", "q1_other": "DuckDB", "q2": "us-east-1" }),
+            json!({
                 "questions": [
                     {
                         "question": "Engine?",
@@ -638,11 +619,10 @@ mod tests {
                         "question": "Region?"
                     }
                 ]
-            }))
-            .await
-            .unwrap();
+            }),
+        )
+        .await;
 
-        let output = output_of(&result);
         assert_eq!(output["answers"][0]["status"], "answered");
         assert_eq!(output["answers"][0]["selected_index"], Value::Null);
         assert_eq!(output["answers"][0]["user_response"], "DuckDB");
@@ -652,15 +632,9 @@ mod tests {
 
     #[tokio::test]
     async fn multi_select_maps_indices_back_to_raw_labels() {
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": {
-                "q1": ["0", "2"]
-            }
-        }))));
-        let tool = AskTool::new(presenter);
-
-        let result = tool
-            .execute(json!({
+        let (output, _) = submit(
+            json!({ "q1": ["0", "2"] }),
+            json!({
                 "questions": [{
                     "question": "Features?",
                     "multi_select": true,
@@ -670,11 +644,10 @@ mod tests {
                         { "label": "Metrics" }
                     ]
                 }]
-            }))
-            .await
-            .unwrap();
+            }),
+        )
+        .await;
 
-        let output = output_of(&result);
         assert_eq!(output["answers"][0]["status"], "answered");
         assert_eq!(output["answers"][0]["selected_index"], 0);
         assert_eq!(output["answers"][0]["selected_indices"], json!([0, 2]));
@@ -702,43 +675,26 @@ mod tests {
         assert_eq!(output["answers"][0]["status"], expected_status);
     }
 
-    #[tokio::test]
-    async fn decision_model_selects_recommended_index() {
-        let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": { "q1": "1" }
-        }))));
-        let decision: DecisionHandle = Arc::new(FakeDecisionModel {
-            choice: Some("1".to_string()),
-            delay: Duration::ZERO,
-        });
-        let tool = AskTool::new(presenter.clone()).with_decision(decision);
-
-        tool.execute(json!({
-            "questions": [{
-                "question": "Pick DB",
-                "choices": [{ "label": "SQLite" }, { "label": "Postgres" }]
-            }]
-        }))
-        .await
-        .unwrap();
-
-        let options = choice_picker_options(&presenter.requests()[0]);
-        assert_eq!(options[0].label, BoundString::literal("SQLite"));
-        assert_eq!(options[1].label, BoundString::literal("Postgres (Recommended)"));
-    }
-
+    #[test_case("1", Duration::ZERO, None, ["SQLite", "Postgres (Recommended)"]; "selects the recommended index")]
+    #[test_case("0", Duration::from_secs(5), Some(Duration::from_millis(50)), ["SQLite (Recommended)", "Postgres"]; "timeout falls back to index zero")]
     #[tokio::test(start_paused = true)]
-    async fn decision_model_timeout_falls_back_to_index_zero() {
+    async fn decision_model_marks_the_recommended_choice(
+        answer: &str,
+        delay: Duration,
+        timeout: Option<Duration>,
+        expected: [&str; 2],
+    ) {
         let presenter = MockPresenter::returning(Some(submitted(json!({
-            "answers": { "q1": "0" }
+            "answers": { "q1": answer }
         }))));
         let decision: DecisionHandle = Arc::new(FakeDecisionModel {
             choice: Some("1".to_string()),
-            delay: Duration::from_secs(5),
+            delay,
         });
-        let tool = AskTool::new(presenter.clone())
-            .with_decision(decision)
-            .with_decision_timeout(Duration::from_millis(50));
+        let mut tool = AskTool::new(presenter.clone()).with_decision(decision);
+        if let Some(timeout) = timeout {
+            tool = tool.with_decision_timeout(timeout);
+        }
 
         tool.execute(json!({
             "questions": [{
@@ -750,8 +706,8 @@ mod tests {
         .unwrap();
 
         let options = choice_picker_options(&presenter.requests()[0]);
-        assert_eq!(options[0].label, BoundString::literal("SQLite (Recommended)"));
-        assert_eq!(options[1].label, BoundString::literal("Postgres"));
+        assert_eq!(options[0].label, BoundString::literal(expected[0]));
+        assert_eq!(options[1].label, BoundString::literal(expected[1]));
     }
 
     #[tokio::test]

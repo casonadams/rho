@@ -7,7 +7,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 
-use provider::prompt_select_from;
+pub(crate) use provider::prompt_select_from;
 
 pub use callbacks::TerminalOAuthCallbacks;
 pub use provider::{

@@ -174,9 +174,7 @@ pub(crate) mod test_repo {
     }
 
     pub(crate) fn write(root: &Path, path: &str, body: &str) {
-        let path = root.join(path);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, body).unwrap();
+        crate::test_support::write_file(&root.join(path), body);
     }
 
     pub(crate) fn git(root: &Path, args: &[&str]) -> String {

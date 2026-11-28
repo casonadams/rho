@@ -1,7 +1,7 @@
+use crate::repl::{install_test_interaction, test_option, test_prompt};
 use crate::ui::interactive::NullBackend;
 use crate::ui::interactive::{
-    InteractionOption, InteractionPrompt, InteractionResponder, InteractionResponse, ModalMode, ModalState,
-    OptionLayout, TerminalController, UiEvent,
+    InteractionPrompt, InteractionResponse, ModalMode, ModalState, OptionLayout, TerminalController,
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use test_case::test_case;
@@ -16,17 +16,8 @@ struct NavFixture {
 impl NavFixture {
     fn new(layout: OptionLayout) -> Self {
         let mut controller = crate::repl::test_controller();
-        let (tx, _rx) = oneshot::channel();
         let mut pending = None;
-        super::super::modal::install_interaction(
-            &mut controller,
-            UiEvent::Interaction {
-                prompt: sample_prompt(layout),
-                responder: InteractionResponder { responder: tx },
-            },
-            &mut pending,
-        )
-        .unwrap();
+        let _rx = install_test_interaction(&mut controller, sample_prompt(layout), &mut pending);
         Self {
             controller,
             pending,
@@ -49,7 +40,11 @@ fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
-fn assert_steps(layout: OptionLayout, steps: &[Step], observed: fn(&ModalState) -> usize) {
+fn assert_steps<T: PartialEq + std::fmt::Debug>(
+    layout: OptionLayout,
+    steps: &[(KeyEvent, T)],
+    observed: fn(&ModalState) -> T,
+) {
     let mut fix = NavFixture::new(layout);
     for (step_key, expected) in steps {
         fix.send_key(*step_key);
@@ -62,21 +57,9 @@ fn sample_prompt(layout: OptionLayout) -> InteractionPrompt {
     let body = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
     let options = ["Allow", "Edit", "Always", "Deny"]
         .into_iter()
-        .map(|l| InteractionOption {
-            label: l.into(),
-            description: None,
-            input: None,
-        })
+        .map(|l| test_option(l, None))
         .collect();
-    InteractionPrompt {
-        title: "Permission".into(),
-        body,
-        options,
-        initial_selection: 0,
-        allow_custom: false,
-        initial_text: None,
-        option_layout: layout,
-    }
+    test_prompt("Permission", &body, options, layout)
 }
 
 #[test_case(&[(key(KeyCode::Right), 1), (key(KeyCode::Char('l')), 2)]; "right then l")]
@@ -129,14 +112,15 @@ fn test_scroll_down_caps_at_bottom_and_up_scrolls_immediately() {
 
 #[test]
 fn test_vertical_mode_jk_navigates_options_without_horizontal_scroll() {
-    let mut fix = NavFixture::new(OptionLayout::Vertical);
-    fix.send(KeyCode::Down);
-    assert_eq!(fix.controller.state().active_modal().unwrap().selected, 1);
-    assert_eq!(fix.controller.state().active_modal().unwrap().body_scroll, 0);
-    fix.send(KeyCode::Char('j'));
-    assert_eq!(fix.controller.state().active_modal().unwrap().selected, 2);
-    fix.send(KeyCode::Char('k'));
-    assert_eq!(fix.controller.state().active_modal().unwrap().selected, 1);
+    assert_steps(
+        OptionLayout::Vertical,
+        &[
+            (key(KeyCode::Down), (1, 0)),
+            (key(KeyCode::Char('j')), (2, 0)),
+            (key(KeyCode::Char('k')), (1, 0)),
+        ],
+        |m| (m.selected, m.body_scroll),
+    );
 }
 
 #[test]

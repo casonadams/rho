@@ -14,6 +14,11 @@ fn wrap(body: &str) -> String {
     format!("<workflow>\n<input name=\"profile\"/>\n{body}\n</workflow>")
 }
 
+fn assert_rejected(text: &str, expected: &str) {
+    let err = parse(text).unwrap_err();
+    assert!(err.contains(expected), "{text}\n{err}");
+}
+
 const REFINE: &str = r#"
 <workflow name="refine" description="Scan and fix">
   <input name="profile" choices="review security"/>
@@ -143,8 +148,7 @@ fn each_variable_is_only_visible_inside_its_body() {
     "prompt file and inline prompt"
 )]
 fn rejects_bad_documents_and_roots(text: &str, expected: &str) {
-    let err = parse(text).unwrap_err();
-    assert!(err.contains(expected), "{err}");
+    assert_rejected(text, expected);
 }
 
 #[test]
@@ -223,10 +227,14 @@ fn agent_use_and_model_may_be_templates_but_literal_models_are_checked() {
         (agent.agent.as_str(), agent.model.as_deref()),
         ("hunter-{{cat}}", Some("{{profile}}"))
     );
-    let err = parse(&wrap(r#"<agent use="x" model="huge">Go.</agent>"#)).unwrap_err();
-    assert!(err.contains("model must be one of"), "{err}");
-    let err = parse(&wrap(r#"<agent use="x-{{nope}}">Go.</agent>"#)).unwrap_err();
-    assert!(err.contains("unknown reference '{{nope}}'"), "{err}");
+    assert_rejected(
+        &wrap(r#"<agent use="x" model="huge">Go.</agent>"#),
+        "model must be one of",
+    );
+    assert_rejected(
+        &wrap(r#"<agent use="x-{{nope}}">Go.</agent>"#),
+        "unknown reference '{{nope}}'",
+    );
 }
 
 #[test]
@@ -242,30 +250,36 @@ fn write_steps_need_a_path_and_value_and_check_references() {
         (write.path.as_str(), write.content.as_str()),
         (".rho/{{profile}}.md", "{{profile}}")
     );
-    let err = parse(&wrap(r#"<write path=".rho/a"/>"#)).unwrap_err();
-    assert!(err.contains("missing required attribute 'value'"), "{err}");
-    let err = parse(&wrap(r#"<write path=".rho/a" value="{{ghost}}"/>"#)).unwrap_err();
-    assert!(err.contains("unknown reference '{{ghost}}'"), "{err}");
+    assert_rejected(&wrap(r#"<write path=".rho/a"/>"#), "missing required attribute 'value'");
+    assert_rejected(
+        &wrap(r#"<write path=".rho/a" value="{{ghost}}"/>"#),
+        "unknown reference '{{ghost}}'",
+    );
 }
 
 #[test]
 fn filters_are_validated_at_load_time() {
     let ok = wrap(r#"<output name="n" value="{{profile | count}}"/><run cmd="echo"/>"#);
     assert!(parse(&ok).is_ok());
-    let bad = wrap(r#"<output name="n" value="{{profile | shout}}"/><run cmd="echo"/>"#);
-    assert!(parse(&bad).unwrap_err().contains("unknown filter 'shout'"));
-    let ghost = wrap(r#"<output name="n" value="{{profile | default:ghost}}"/><run cmd="echo"/>"#);
-    assert!(parse(&ghost).unwrap_err().contains("unknown reference '{{ghost}}'"));
+    assert_rejected(
+        &wrap(r#"<output name="n" value="{{profile | shout}}"/><run cmd="echo"/>"#),
+        "unknown filter 'shout'",
+    );
+    assert_rejected(
+        &wrap(r#"<output name="n" value="{{profile | default:ghost}}"/><run cmd="echo"/>"#),
+        "unknown reference '{{ghost}}'",
+    );
 }
 
 #[test]
 fn run_is_a_reserved_name_bound_by_the_engine() {
     let ok = wrap(r#"<run cmd="echo {{run.id}}"/>"#);
     assert!(parse(&ok).is_ok());
-    let input = "<workflow><input name=\"run\"/><run cmd=\"echo\"/></workflow>";
-    assert!(parse(input).unwrap_err().contains("invalid input name 'run'"));
-    let id = wrap(r#"<run id="run" cmd="echo"/>"#);
-    assert!(parse(&id).unwrap_err().contains("already an input name"));
+    assert_rejected(
+        "<workflow><input name=\"run\"/><run cmd=\"echo\"/></workflow>",
+        "invalid input name 'run'",
+    );
+    assert_rejected(&wrap(r#"<run id="run" cmd="echo"/>"#), "already an input name");
 }
 
 #[test]
@@ -296,8 +310,10 @@ fn resume_must_be_a_positive_integer_and_defaults_to_none() {
         })
         .collect();
     assert_eq!(resumes, [0, 2]);
-    let err = parse(&wrap(r#"<agent use="a" resume="0">Go.</agent>"#)).unwrap_err();
-    assert!(err.contains("'resume' must be a positive integer"), "{err}");
+    assert_rejected(
+        &wrap(r#"<agent use="a" resume="0">Go.</agent>"#),
+        "'resume' must be a positive integer",
+    );
 }
 
 #[test]
@@ -331,7 +347,6 @@ fn each_body_steps_are_readable_only_inside_the_each() {
         ),
     ];
     for (text, expected) in bad {
-        let err = parse(text).unwrap_err();
-        assert!(err.contains(expected), "{text}\n{err}");
+        assert_rejected(text, expected);
     }
 }

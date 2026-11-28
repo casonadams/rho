@@ -3,9 +3,10 @@ use test_case::test_case;
 
 #[test]
 fn schema_lists_path_before_text_so_the_model_writes_the_path_first() {
-    let schema = crate::tools::types::generated_schema::<WriteArgs>();
-    let keys: Vec<&String> = schema["properties"].as_object().unwrap().keys().collect();
-    assert_eq!(keys, ["path", "text"]);
+    assert_eq!(
+        crate::test_support::schema_property_order::<WriteArgs>(),
+        ["path", "text"]
+    );
 }
 
 #[test_case("text"; "text")]

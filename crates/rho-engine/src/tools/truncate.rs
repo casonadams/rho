@@ -226,6 +226,13 @@ pub(crate) fn truncate_head_with_spill(
     attach_spill_artifact(truncate_head(content, max_lines, max_bytes), content, artifact_dir)
 }
 
+pub(crate) fn truncate_snippet(s: &str, max_chars: usize) -> String {
+    match rho_harness_core::text::truncate_chars(s, max_chars) {
+        (head, true) => format!("{head}..."),
+        (_, false) => s.to_string(),
+    }
+}
+
 pub(crate) fn split_artifact_notice(content: &str) -> (&str, Option<&str>) {
     const SPILL_PREFIX: &str = "\n\n[Output truncated. Full content";
     if let Some(idx) = content.rfind(SPILL_PREFIX) {
@@ -238,6 +245,7 @@ pub(crate) fn split_artifact_notice(content: &str) -> (&str, Option<&str>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn test_truncate_line_keeps_short_lines_unmarked() {
@@ -288,25 +296,23 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_truncate_head_by_lines() {
-        let lines: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
-        let text = lines.join("\n");
-        let res = truncate_head(&text, 3, 1000);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Lines));
-        assert_eq!(res.output_lines, 3);
-        assert_eq!(res.content, "line 1\nline 2\nline 3");
+    fn ten_lines() -> String {
+        (1..=10).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n")
     }
 
-    #[test]
-    fn test_truncate_head_by_bytes() {
-        let text = "aaaa\nbbbb\ncccc\ndddd";
-        let res = truncate_head(text, 10, 9);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Bytes));
-        assert_eq!(res.output_bytes, 9);
-        assert_eq!(res.content, "aaaa\nbbbb");
+    #[test_case(&ten_lines(), 3, 1000, TruncatedBy::Lines, "line 1\nline 2\nline 3"; "by lines")]
+    #[test_case("aaaa\nbbbb\ncccc\ndddd", 10, 9, TruncatedBy::Bytes, "aaaa\nbbbb"; "by bytes")]
+    #[test_case("aaaa\nbbbb\ncccc", 10, 8, TruncatedBy::Bytes, "aaaa"; "counts joining newline")]
+    fn test_truncate_head(text: &str, max_lines: usize, max_bytes: usize, by: TruncatedBy, kept: &str) {
+        let res = truncate_head(text, max_lines, max_bytes);
+        let actual = (
+            res.truncated,
+            res.truncated_by,
+            res.content.as_str(),
+            res.output_lines,
+            res.output_bytes,
+        );
+        assert_eq!(actual, (true, Some(by), kept, kept.lines().count(), kept.len()));
     }
 
     #[test]
@@ -324,15 +330,6 @@ mod tests {
     }
 
     #[test]
-    fn test_truncate_head_counts_joining_newline() {
-        let res = truncate_head("aaaa\nbbbb\ncccc", 10, 8);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Bytes));
-        assert_eq!(res.content, "aaaa");
-        assert_eq!(res.output_bytes, 4);
-    }
-
-    #[test]
     fn test_truncate_head_counts_multibyte_characters_as_bytes() {
         let line = "é".repeat(20_000);
         let text = format!("{line}\n{line}\n{line}");
@@ -347,37 +344,23 @@ mod tests {
         assert_eq!(actual, (true, Some(TruncatedBy::Bytes), false, 1, 40_000));
     }
 
-    #[test]
-    fn test_truncate_tail_by_lines() {
-        let lines: Vec<String> = (1..=10).map(|i| format!("line {i}")).collect();
-        let text = lines.join("\n");
-        let res = truncate_tail(&text, 3, 1000);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Lines));
-        assert_eq!(res.output_lines, 3);
-        assert_eq!(res.content, "line 8\nline 9\nline 10");
-        assert!(!res.last_line_partial);
-    }
-
-    #[test]
-    fn test_truncate_tail_by_bytes() {
-        let text = "aaaa\nbbbb\ncccc\ndddd";
-        let res = truncate_tail(text, 10, 9);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Bytes));
-        assert_eq!(res.output_bytes, 9);
-        assert_eq!(res.content, "cccc\ndddd");
-        assert!(!res.last_line_partial);
-    }
-
-    #[test]
-    fn test_truncate_tail_single_oversized_line() {
-        let text = "1234567890abcdef";
-        let res = truncate_tail(text, 10, 6);
-        assert!(res.truncated);
-        assert_eq!(res.truncated_by, Some(TruncatedBy::Bytes));
-        assert_eq!(res.content, "abcdef");
-        assert!(res.last_line_partial);
+    #[test_case(&ten_lines(), 3, 1000, TruncatedBy::Lines, "line 8\nline 9\nline 10", false; "by lines")]
+    #[test_case("aaaa\nbbbb\ncccc\ndddd", 10, 9, TruncatedBy::Bytes, "cccc\ndddd", false; "by bytes")]
+    #[test_case("1234567890abcdef", 10, 6, TruncatedBy::Bytes, "abcdef", true; "single oversized line")]
+    fn test_truncate_tail(text: &str, max_lines: usize, max_bytes: usize, by: TruncatedBy, kept: &str, partial: bool) {
+        let res = truncate_tail(text, max_lines, max_bytes);
+        let actual = (
+            res.truncated,
+            res.truncated_by,
+            res.content.as_str(),
+            res.output_lines,
+            res.output_bytes,
+            res.last_line_partial,
+        );
+        assert_eq!(
+            actual,
+            (true, Some(by), kept, kept.lines().count(), kept.len(), partial)
+        );
     }
 
     #[test]

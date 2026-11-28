@@ -16,10 +16,9 @@ fn interaction_prompt(title: &str, body: &str, allow_custom: bool) -> Interactio
     }
 }
 
-fn spawn_request(
-    ui: InteractiveUi,
-    prompt: InteractionPrompt,
-) -> tokio::task::JoinHandle<Result<InteractionResponse, UiPortError>> {
+type PendingRequest = tokio::task::JoinHandle<Result<InteractionResponse, UiPortError>>;
+
+fn spawn_request(ui: InteractiveUi, prompt: InteractionPrompt) -> PendingRequest {
     tokio::spawn(async move { ui.request(prompt).await })
 }
 
@@ -198,13 +197,18 @@ async fn channel_preserves_output_and_activity_order() {
     ));
 }
 
-#[tokio::test]
-async fn interaction_response_resolves_the_request() {
+async fn requested(prompt: InteractionPrompt) -> (PendingRequest, InteractionResponder) {
     let (ui, mut receiver) = InteractiveUi::channel();
-    let request = spawn_request(ui, interaction_prompt("Approval", "Allow?", false));
+    let request = spawn_request(ui, prompt);
     let Some(UiEvent::Interaction { responder, .. }) = receiver.recv().await else {
         panic!("expected interaction request");
     };
+    (request, responder)
+}
+
+#[tokio::test]
+async fn interaction_response_resolves_the_request() {
+    let (request, responder) = requested(interaction_prompt("Approval", "Allow?", false)).await;
 
     responder.respond(InteractionResponse::Selected(0)).unwrap();
     assert_eq!(request.await.unwrap().unwrap(), InteractionResponse::Selected(0));
@@ -212,11 +216,7 @@ async fn interaction_response_resolves_the_request() {
 
 #[tokio::test]
 async fn dropping_responder_reports_a_closed_request() {
-    let (ui, mut receiver) = InteractiveUi::channel();
-    let request = spawn_request(ui, interaction_prompt("Question", "", true));
-    let Some(UiEvent::Interaction { responder, .. }) = receiver.recv().await else {
-        panic!("expected interaction request");
-    };
+    let (request, responder) = requested(interaction_prompt("Question", "", true)).await;
     drop(responder);
 
     assert!(matches!(request.await.unwrap(), Err(UiPortError::Closed)));
@@ -275,14 +275,19 @@ fn text_at(batch: &mut PendingUiBatch, text: &str, ms: u64, base: Instant) {
     batch.push_at(UiEvent::Output(OutputEvent::StreamText(text.into())), after(base, ms));
 }
 
+fn text_burst_after_a_pause(base: Instant, first: &str, burst: &str) -> PendingUiBatch {
+    let mut batch = PendingUiBatch::new(4096);
+    text_at(&mut batch, first, 0, base);
+    batch.drain_at(base);
+    text_at(&mut batch, burst, 400, base);
+    batch
+}
+
 #[test]
 fn a_burst_of_streamed_text_is_released_a_few_words_per_frame_in_order() {
     let base = Instant::now();
-    let mut batch = PendingUiBatch::new(4096);
-    text_at(&mut batch, "Hello ", 0, base);
-    batch.drain_at(base);
     let sentence = "the quick brown fox jumps over the lazy dog and keeps running far away from home ";
-    text_at(&mut batch, sentence, 400, base);
+    let mut batch = text_burst_after_a_pause(base, "Hello ", sentence);
 
     let mut shown = String::new();
     let mut frames = 0;
@@ -300,10 +305,7 @@ fn a_burst_of_streamed_text_is_released_a_few_words_per_frame_in_order() {
 #[test]
 fn a_notice_never_overtakes_streamed_text_that_came_before_it() {
     let base = Instant::now();
-    let mut batch = PendingUiBatch::new(4096);
-    text_at(&mut batch, "one ", 0, base);
-    batch.drain_at(base);
-    text_at(&mut batch, "two three four five ", 400, base);
+    let mut batch = text_burst_after_a_pause(base, "one ", "two three four five ");
     batch.push_at(
         UiEvent::Output(OutputEvent::Text("[notice]\n".into())),
         after(base, 405),
@@ -319,10 +321,7 @@ fn a_notice_never_overtakes_streamed_text_that_came_before_it() {
 #[test]
 fn a_tool_card_shows_the_streamed_text_before_it_in_the_same_drain() {
     let base = Instant::now();
-    let mut batch = PendingUiBatch::new(4096);
-    text_at(&mut batch, "one ", 0, base);
-    batch.drain_at(base);
-    text_at(&mut batch, "two three four five six seven ", 400, base);
+    let mut batch = text_burst_after_a_pause(base, "one ", "two three four five six seven ");
     batch.push_at(write_start(serde_json::json!({})), after(base, 405));
     let drained = batch.drain_at(after(base, 416));
     assert_eq!(drained.text(), "two three four five six seven ");

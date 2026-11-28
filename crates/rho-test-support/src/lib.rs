@@ -131,6 +131,16 @@ impl Drop for RemoveOnDrop {
     }
 }
 
+/// Asserts that `text` contains every needle in `contains` and none in `absent`.
+pub fn assert_mentions(text: &str, contains: &[&str], absent: &[&str]) {
+    for needle in contains {
+        assert!(text.contains(needle), "{needle:?} missing from {text:?}");
+    }
+    for needle in absent {
+        assert!(!text.contains(needle), "{needle:?} found in {text:?}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

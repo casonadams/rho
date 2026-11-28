@@ -4,49 +4,32 @@ use super::*;
 use crate::tools::web::test_server::{CannedResponse, serve_once};
 use test_case::test_case;
 
-#[test]
-fn test_format_page_empty() {
-    let res = format_page(FormatPageParams {
-        text: "",
-        offset: 1,
-        limit: 10,
+fn page(text: &str, offset: usize, limit: usize, final_url: &str) -> ToolResult {
+    format_page(FormatPageParams {
+        text,
+        offset,
+        limit,
         source_url: "https://example.com",
-        final_url: "https://example.com",
-    });
-    assert_eq!(res.content, "[Empty content returned from URL]");
+        final_url,
+    })
 }
 
 #[test]
 fn test_format_page_pagination_clean_lines() {
-    let content = "line 1\nline 2\nline 3\nline 4\nline 5";
-    let res = format_page(FormatPageParams {
-        text: content,
-        offset: 2,
-        limit: 2,
-        source_url: "https://example.com",
-        final_url: "https://example.com",
-    });
-    for expected in [
-        "line 2\nline 3",
-        "[Truncated: 5 lines total. Use offset=4 to continue.]",
-    ] {
-        assert!(res.content.contains(expected));
-    }
-    for excluded in ["line 1", "line 4", "    2\t"] {
-        assert!(!res.content.contains(excluded));
-    }
+    let res = page("line 1\nline 2\nline 3\nline 4\nline 5", 2, 2, "https://example.com");
+    rho_test_support::assert_mentions(
+        &res.content,
+        &[
+            "line 2\nline 3",
+            "[Truncated: 5 lines total. Use offset=4 to continue.]",
+        ],
+        &["line 1", "line 4", "    2\t"],
+    );
 }
 
 #[test]
 fn test_format_page_reports_final_redirect_url() {
-    let content = "final content";
-    let res = format_page(FormatPageParams {
-        text: content,
-        offset: 1,
-        limit: 10,
-        source_url: "https://example.com/start",
-        final_url: "https://example.com/final",
-    });
+    let res = page("final content", 1, 10, "https://example.com/final");
     assert!(
         res.content
             .starts_with("[Final URL after redirects: https://example.com/final]\n\n")
@@ -54,33 +37,27 @@ fn test_format_page_reports_final_redirect_url() {
     assert!(res.content.contains("final content"));
 }
 
-#[test]
-fn an_offset_past_the_end_is_an_error_naming_the_total() {
-    let res = format_page(FormatPageParams {
-        text: "line 1\nline 2\nline 3",
-        offset: 4,
-        limit: 10,
-        source_url: "https://example.com",
-        final_url: "https://example.com",
-    });
-    assert!(res.is_error);
-    assert_eq!(res.content, "Offset 4 is beyond end of content (3 lines total)");
-}
-
-#[test]
-fn offsets_after_a_redirect_count_only_content_lines() {
-    let res = format_page(FormatPageParams {
-        text: "line 1\nline 2\nline 3",
-        offset: 2,
-        limit: 1,
-        source_url: "https://example.com/start",
-        final_url: "https://example.com/final",
-    });
-    assert!(!res.is_error);
-    assert_eq!(
-        res.content,
-        "[Final URL after redirects: https://example.com/final]\n\nline 2\n\n[Truncated: 3 lines total. Use offset=3 to continue.]"
-    );
+#[test_case("", 1, 10, "https://example.com", false, "[Empty content returned from URL]"; "empty content")]
+#[test_case(
+    "line 1\nline 2\nline 3", 4, 10, "https://example.com", true,
+    "Offset 4 is beyond end of content (3 lines total)";
+    "an offset past the end is an error naming the total"
+)]
+#[test_case(
+    "line 1\nline 2\nline 3", 2, 1, "https://example.com/final", false,
+    "[Final URL after redirects: https://example.com/final]\n\nline 2\n\n[Truncated: 3 lines total. Use offset=3 to continue.]";
+    "offsets after a redirect count only content lines"
+)]
+fn format_page_renders_exactly(
+    text: &str,
+    offset: usize,
+    limit: usize,
+    final_url: &str,
+    is_error: bool,
+    expected: &str,
+) {
+    let res = page(text, offset, limit, final_url);
+    assert_eq!((res.is_error, res.content.as_str()), (is_error, expected));
 }
 
 #[test]

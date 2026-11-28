@@ -546,6 +546,61 @@ mod regressions {
             drive_renderer_to_controller(events, controller);
         }
 
+        type Scene = (crate::ui::TerminalRenderer, UiEvents, TerminalController<ScreenBackend>);
+
+        fn presenter_scene(width: usize, height: usize) -> Scene {
+            let (renderer, events) = renderer_channel();
+            let mut controller = controller_with_transcript(width, height);
+            controller.state_mut().editor_mut().set_text("");
+            (renderer, events, controller)
+        }
+
+        fn solid_presenter_scene() -> Scene {
+            let (renderer, events, mut controller) = presenter_scene(80, 24);
+            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
+            (renderer, events, controller)
+        }
+
+        fn width_matched_scene(width: usize) -> Scene {
+            let (renderer, events, controller) = presenter_scene(width, 24);
+            renderer.set_width(width);
+            (renderer, events, controller)
+        }
+
+        fn stream_thinking_tokens(
+            renderer: &crate::ui::TerminalRenderer,
+            events: &mut UiEvents,
+            controller: &mut TerminalController<ScreenBackend>,
+            tokens: &[&str],
+        ) {
+            for token in tokens {
+                renderer.print_thinking_token(token);
+                drive_renderer_to_controller(events, controller);
+            }
+            finish_thinking_block(renderer, events, controller, &tokens.concat());
+        }
+
+        fn shows(screen: &[String], needle: &str) -> bool {
+            screen.iter().any(|l| l.contains(needle))
+        }
+
+        fn assert_shows_all(screen: &[String], needles: &[&str]) {
+            for needle in needles {
+                assert!(shows(screen, needle), "{needle:?} missing from {screen:#?}");
+            }
+        }
+
+        const LONG_THINKING: &str =
+            "The initial step involves preparing to write the output, signaling the start of a synchronous update.";
+
+        fn assert_long_thinking_wrapped_on_word_boundaries(screen: &[String]) {
+            assert_shows_all(screen, &["The initial step", "synchronous update."]);
+            for line in screen {
+                assert!(!line.contains("synchro-"), "words must not be hyphen-split");
+                assert!(!line.contains("prepar-"), "words must not be split");
+            }
+        }
+
         fn assert_card_stable_on_commit(
             controller: &TerminalController<ScreenBackend>,
             live: &[String],
@@ -612,10 +667,7 @@ mod regressions {
         }
 
         fn real_presenter_scenario(message: &str, thinking: &[&str]) -> TerminalController<ScreenBackend> {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = solid_presenter_scene();
             stream_through_presenter(&mut controller, &mut events, &renderer, message, thinking);
             commit_bash_after_stream(&mut controller, &mut events, &renderer);
             controller
@@ -651,10 +703,7 @@ mod regressions {
 
         #[test]
         fn committed_bash_card_keeps_single_blank_after_previous_bash_card() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = solid_presenter_scene();
             commit_bash_after_stream(&mut controller, &mut events, &renderer);
             commit_bash_after_stream(&mut controller, &mut events, &renderer);
             assert_one_blank_above_committed_card(&controller, "after previous bash card");
@@ -663,10 +712,7 @@ mod regressions {
 
         #[test]
         fn stream_after_tool_preserves_word_without_premature_newline() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = solid_presenter_scene();
 
             commit_bash_after_stream(&mut controller, &mut events, &renderer);
 
@@ -681,7 +727,7 @@ mod regressions {
 
             let lines = controller.backend.text();
             assert!(
-                lines.iter().any(|l| l.contains("Committed in 78d510a:")),
+                shows(&lines, "Committed in 78d510a:"),
                 "Expected 'Committed in 78d510a:' on a single line, but lines were:\n{lines:#?}"
             );
             assert!(
@@ -692,10 +738,7 @@ mod regressions {
 
         #[test]
         fn streamed_word_ending_at_the_right_edge_wraps_without_a_blank_row() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(40, 24);
-            renderer.set_width(40);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = width_matched_scene(40);
 
             for token in "The quick brown fox jumps over the lazy dog again.".split_inclusive(' ') {
                 renderer.print_token(token);
@@ -719,9 +762,7 @@ mod regressions {
 
         #[test]
         fn write_card_tails_streamed_content_and_keeps_it_when_the_call_runs() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = presenter_scene(80, 24);
             let content: String = (1..=12).map(|i| format!("line {i:02}\n")).collect();
 
             stream_tool_output(
@@ -733,31 +774,25 @@ mod regressions {
                 &content,
             );
             let streamed = controller.backend.text();
-            assert!(
-                streamed.iter().any(|l| l.contains("line 12")),
-                "{}",
-                controller.backend.dump()
-            );
-            assert!(!streamed.iter().any(|l| l.contains("line 01")), "only the tail shows");
+            assert!(shows(&streamed, "line 12"), "{}", controller.backend.dump());
+            assert!(!shows(&streamed, "line 01"), "only the tail shows");
 
             renderer.tool_chunk("stale chunk\n");
             renderer.start_tool_run("write", &serde_json::json!({"path": "notes.txt", "content": content}));
             drive_renderer_to_controller(&mut events, &mut controller);
             let running = controller.backend.text();
             assert_eq!(running.iter().filter(|l| l.contains("line 12")).count(), 1);
-            assert!(!running.iter().any(|l| l.contains("stale chunk")));
+            assert!(!shows(&running, "stale chunk"));
 
             renderer.end_tool_run();
             drive_renderer_to_controller(&mut events, &mut controller);
             assert!(controller.state().active_tool().is_none());
-            assert!(!controller.backend.text().iter().any(|l| l.contains("line 12")));
+            assert!(!shows(&controller.backend.text(), "line 12"));
         }
 
         #[test]
         fn write_card_is_the_same_card_live_and_committed() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(70, 30);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = presenter_scene(70, 30);
             let content: String = (1..=14)
                 .map(|i| {
                     format!("    let value_{i} = compute_something_long(argument_one, argument_two, argument_{i});\n")
@@ -787,9 +822,7 @@ mod regressions {
         }
 
         fn assert_bash_live_card_matches_committed(line_count: usize) {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(70, 30);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = presenter_scene(70, 30);
             let output: String = (1..=line_count).map(|i| format!("test case_{i} ... ok\n")).collect();
             let args = serde_json::json!({"command": "cargo test"});
 
@@ -858,9 +891,7 @@ mod regressions {
                     .unwrap();
                 let streamed = streamed.lock().unwrap().clone();
 
-                let (renderer, mut events) = renderer_channel();
-                let mut controller = controller_with_transcript(70, 30);
-                controller.state_mut().editor_mut().set_text("");
+                let (renderer, mut events, mut controller) = presenter_scene(70, 30);
                 let args = serde_json::json!({ "command": command });
                 renderer.start_tool_run("bash", &args);
                 drive_renderer_to_controller(&mut events, &mut controller);
@@ -896,8 +927,8 @@ mod regressions {
             controller.redraw().unwrap();
             let screen_unfocused = controller.backend.text();
 
-            assert!(screen_focused.iter().any(|l| l.contains("working")));
-            assert!(screen_unfocused.iter().any(|l| l.contains("working")));
+            assert!(shows(&screen_focused, "working"));
+            assert!(shows(&screen_unfocused, "working"));
         }
 
         /// The deny-reason input screen: selecting "Deny" (input spec) enters
@@ -951,17 +982,14 @@ mod regressions {
                 "reason row must carry the prompt marker: {input_row:?}"
             );
             assert!(
-                screen.iter().any(|l| l.contains("Shift+Enter newline")),
+                shows(&screen, "Shift+Enter newline"),
                 "hint must surface the newline key"
             );
         }
 
         #[test]
         fn streamed_thinking_persists_across_terminal_resize_and_toggles_visibility() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = solid_presenter_scene();
 
             // 1. Stream thinking tokens
             renderer.print_thinking_token("analyzing");
@@ -988,30 +1016,29 @@ mod regressions {
             );
 
             // Verify both appear on screen
-            let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("analyzing problem depth")));
-            assert!(screen.iter().any(|l| l.contains("Here is the solution.")));
+            assert_shows_all(
+                &controller.backend.text(),
+                &["analyzing problem depth", "Here is the solution."],
+            );
 
             // 3. Trigger full redraw (resize simulation)
             controller.full_redraw().unwrap();
             let screen_after_redraw = controller.backend.text();
             assert!(
-                screen_after_redraw
-                    .iter()
-                    .any(|l| l.contains("analyzing problem depth")),
+                shows(&screen_after_redraw, "analyzing problem depth"),
                 "thinking must survive full redraw"
             );
-            assert!(screen_after_redraw.iter().any(|l| l.contains("Here is the solution.")));
+            assert!(shows(&screen_after_redraw, "Here is the solution."));
 
             // 4. Toggle hide_thinking to true
             controller.set_hide_thinking(true).unwrap();
             let screen_hidden = controller.backend.text();
             assert!(
-                screen_hidden.iter().any(|l| l.contains("Thinking...")),
+                shows(&screen_hidden, "Thinking..."),
                 "collapsed thinking label must appear when hide_thinking is active"
             );
             assert!(
-                !screen_hidden.iter().any(|l| l.contains("analyzing problem depth")),
+                !shows(&screen_hidden, "analyzing problem depth"),
                 "full thinking text must be hidden when hide_thinking is active"
             );
 
@@ -1019,7 +1046,7 @@ mod regressions {
             controller.set_hide_thinking(false).unwrap();
             let screen_restored = controller.backend.text();
             assert!(
-                screen_restored.iter().any(|l| l.contains("analyzing problem depth")),
+                shows(&screen_restored, "analyzing problem depth"),
                 "full thinking text must be restored when hide_thinking is disabled"
             );
         }
@@ -1065,83 +1092,53 @@ mod regressions {
 
         #[test]
         fn streamed_thinking_wraps_long_prose_on_word_boundaries_live() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(40, 24);
-            renderer.set_width(40);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = width_matched_scene(40);
 
-            let text =
-                "The initial step involves preparing to write the output, signaling the start of a synchronous update.";
-            renderer.print_thinking_token(text);
-            finish_thinking_block(&renderer, &mut events, &mut controller, text);
+            renderer.print_thinking_token(LONG_THINKING);
+            finish_thinking_block(&renderer, &mut events, &mut controller, LONG_THINKING);
 
-            let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("The initial step")));
-            assert!(screen.iter().any(|l| l.contains("synchronous update.")));
-            for line in &screen {
-                assert!(!line.contains("synchro-"), "words must not be hyphen-split");
-                assert!(!line.contains("prepar-"), "words must not be split");
-            }
+            assert_long_thinking_wrapped_on_word_boundaries(&controller.backend.text());
         }
 
         #[test]
         fn streamed_thinking_token_by_token_wraps_on_word_boundaries() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(40, 24);
-            renderer.set_width(40);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = width_matched_scene(40);
 
-            let text =
-                "The initial step involves preparing to write the output, signaling the start of a synchronous update.";
-            for word in text.split(' ') {
+            for word in LONG_THINKING.split(' ') {
                 renderer.print_thinking_token(word);
                 renderer.print_thinking_token(" ");
                 drive_renderer_to_controller(&mut events, &mut controller);
             }
-            finish_thinking_block(&renderer, &mut events, &mut controller, text);
+            finish_thinking_block(&renderer, &mut events, &mut controller, LONG_THINKING);
 
-            let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("The initial step")));
-            assert!(screen.iter().any(|l| l.contains("synchronous update.")));
-            for line in &screen {
-                assert!(!line.contains("synchro-"), "words must not be hyphen-split");
-                assert!(!line.contains("prepar-"), "words must not be split");
-            }
+            assert_long_thinking_wrapped_on_word_boundaries(&controller.backend.text());
         }
 
         #[test]
         fn streamed_thinking_preserves_natural_line_breaks_on_screen() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            renderer.set_width(80);
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = width_matched_scene(80);
+            stream_thinking_tokens(
+                &renderer,
+                &mut events,
+                &mut controller,
+                &["Step 1: check files\n", "Step 2: compile\n", "Step 3: test"],
+            );
 
-            let text = "Step 1: check files\nStep 2: compile\nStep 3: test";
-            for token in ["Step 1: check files\n", "Step 2: compile\n", "Step 3: test"] {
-                renderer.print_thinking_token(token);
-                drive_renderer_to_controller(&mut events, &mut controller);
-            }
-            finish_thinking_block(&renderer, &mut events, &mut controller, text);
-
-            let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("Step 1: check files")));
-            assert!(screen.iter().any(|l| l.contains("Step 2: compile")));
-            assert!(screen.iter().any(|l| l.contains("Step 3: test")));
+            assert_shows_all(
+                &controller.backend.text(),
+                &["Step 1: check files", "Step 2: compile", "Step 3: test"],
+            );
         }
 
         #[test]
         fn streamed_thinking_preserves_blank_line_paragraphs_on_screen() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            renderer.set_width(80);
-            controller.state_mut().editor_mut().set_text("");
-
-            let text = "Paragraph 1.\n\nParagraph 2.";
-            for token in ["Paragraph 1.\n", "\n", "Paragraph 2."] {
-                renderer.print_thinking_token(token);
-                drive_renderer_to_controller(&mut events, &mut controller);
-            }
-            finish_thinking_block(&renderer, &mut events, &mut controller, text);
+            let (renderer, mut events, mut controller) = width_matched_scene(80);
+            stream_thinking_tokens(
+                &renderer,
+                &mut events,
+                &mut controller,
+                &["Paragraph 1.\n", "\n", "Paragraph 2."],
+            );
 
             let screen = controller.backend.text();
             let p1_idx = screen
@@ -1158,26 +1155,20 @@ mod regressions {
 
         #[test]
         fn streamed_thinking_wraps_and_preserves_natural_line_breaks() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(30, 24);
-            renderer.set_width(30);
-            controller.state_mut().editor_mut().set_text("");
-
-            let text = "This is a long line that definitely wraps across boundaries.\nShort line.\nAnother line.";
-            for token in [
-                "This is a long line that definitely wraps across boundaries.\n",
-                "Short line.\n",
-                "Another line.",
-            ] {
-                renderer.print_thinking_token(token);
-                drive_renderer_to_controller(&mut events, &mut controller);
-            }
-            finish_thinking_block(&renderer, &mut events, &mut controller, text);
+            let (renderer, mut events, mut controller) = width_matched_scene(30);
+            stream_thinking_tokens(
+                &renderer,
+                &mut events,
+                &mut controller,
+                &[
+                    "This is a long line that definitely wraps across boundaries.\n",
+                    "Short line.\n",
+                    "Another line.",
+                ],
+            );
 
             let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("This is a long line")));
-            assert!(screen.iter().any(|l| l.contains("Short line.")));
-            assert!(screen.iter().any(|l| l.contains("Another line.")));
+            assert_shows_all(&screen, &["This is a long line", "Short line.", "Another line."]);
             // Ensure "Short line." starts on its own line after the wrapped lines
             let short_line = screen
                 .iter()
@@ -1186,32 +1177,18 @@ mod regressions {
             assert!(short_line.trim_start().starts_with("Short line."));
         }
 
-        fn drive_thinking_phase(
-            renderer: &crate::ui::TerminalRenderer,
-            events: &mut UiEvents,
-            controller: &mut TerminalController<ScreenBackend>,
-            phase: &str,
-        ) {
-            renderer.print_thinking_token(phase);
-            drive_renderer_to_controller(events, controller);
-            finish_thinking_block(renderer, events, controller, phase);
-        }
-
         #[test]
         fn multi_step_turn_records_discrete_thinking_phases_in_transcript() {
-            let (renderer, mut events) = renderer_channel();
-            let mut controller = controller_with_transcript(80, 24);
-            controller.set_block_style(crate::ui::theme::BlockStyle::Solid).unwrap();
-            controller.state_mut().editor_mut().set_text("");
+            let (renderer, mut events, mut controller) = solid_presenter_scene();
 
             // Phase 1: Thinking before tool
-            drive_thinking_phase(&renderer, &mut events, &mut controller, "Phase 1: checking files");
+            stream_thinking_tokens(&renderer, &mut events, &mut controller, &["Phase 1: checking files"]);
 
             // Phase 2: Tool execution
             commit_bash_after_stream(&mut controller, &mut events, &renderer);
 
             // Phase 3: Thinking after tool
-            drive_thinking_phase(&renderer, &mut events, &mut controller, "Phase 2: analyzing results");
+            stream_thinking_tokens(&renderer, &mut events, &mut controller, &["Phase 2: analyzing results"]);
 
             // Phase 4: Final response
             renderer.print_token("All tests passed.");
@@ -1236,10 +1213,14 @@ mod regressions {
 
             // Verify full redraw preserves all 4 items
             controller.full_redraw().unwrap();
-            let screen = controller.backend.text();
-            assert!(screen.iter().any(|l| l.contains("Phase 1: checking files")));
-            assert!(screen.iter().any(|l| l.contains("Phase 2: analyzing results")));
-            assert!(screen.iter().any(|l| l.contains("All tests passed.")));
+            assert_shows_all(
+                &controller.backend.text(),
+                &[
+                    "Phase 1: checking files",
+                    "Phase 2: analyzing results",
+                    "All tests passed.",
+                ],
+            );
         }
 
         #[test]
@@ -1251,9 +1232,7 @@ mod regressions {
             controller.state_mut().editor_mut().set_text("test input draft");
             controller.redraw().unwrap();
 
-            let screen80 = controller.backend.text();
-            let top_border80 = screen80.iter().find(|l| l.contains('╭')).expect("top border 80");
-            assert_eq!(top_border80.chars().count(), 80);
+            assert_eq!(top_border_width(&controller), 80);
 
             controller.backend.resize(60, 24);
             assert!(controller.resize_to(60, 24).unwrap());
@@ -1266,47 +1245,51 @@ mod regressions {
                     line.chars().count()
                 );
             }
-            let top_border60 = screen60.iter().find(|l| l.contains('╭')).expect("top border 60");
-            assert_eq!(top_border60.chars().count(), 60);
-            assert!(screen60.iter().any(|l| l.contains("test input draft")));
+            assert_eq!(top_border_width(&controller), 60);
+            assert!(shows(&screen60, "test input draft"));
             super::assert_screen_region_aligned(&controller);
         }
 
-        #[test]
-        fn resize_to_detects_backend_dimension_changes_when_event_stale() {
+        fn top_border_width(controller: &TerminalController<ScreenBackend>) -> usize {
+            let screen = controller.backend.text();
+            screen
+                .iter()
+                .find(|l| l.contains('╭'))
+                .unwrap_or_else(|| panic!("top border missing\n{}", controller.backend.dump()))
+                .chars()
+                .count()
+        }
+
+        fn drawn_message_controller(draft: &str) -> TerminalController<ScreenBackend> {
             let mut controller = blank_controller(80, 24);
             controller
                 .push_transcript_item(TranscriptItem::UserMessage("test message".into()))
                 .unwrap();
-            controller.state_mut().editor_mut().set_text("input text");
+            controller.state_mut().editor_mut().set_text(draft);
             controller.redraw().unwrap();
+            controller
+        }
+
+        #[test]
+        fn resize_to_detects_backend_dimension_changes_when_event_stale() {
+            let mut controller = drawn_message_controller("input text");
 
             // Backend dimensions expand (e.g. going wide in tmux), but stale event carries old width
             controller.backend.resize(120, 24);
             assert!(controller.resize_to(80, 24).unwrap());
             assert_eq!(controller.terminal_width(), 120);
-
-            let screen = controller.backend.text();
-            let top_border = screen.iter().find(|l| l.contains('╭')).expect("top border 120");
-            assert_eq!(top_border.chars().count(), 120);
+            assert_eq!(top_border_width(&controller), 120);
         }
 
         #[test]
         fn refresh_size_reflows_unnotified_width_expansion() {
-            let mut controller = blank_controller(80, 24);
-            controller
-                .push_transcript_item(TranscriptItem::UserMessage("test message".into()))
-                .unwrap();
-            controller.redraw().unwrap();
+            let mut controller = drawn_message_controller("");
 
             // Backend dimensions expand without an explicit event
             controller.backend.resize(157, 24);
             assert!(controller.refresh_size().unwrap());
             assert_eq!(controller.terminal_width(), 157);
-
-            let screen = controller.backend.text();
-            let top_border = screen.iter().find(|l| l.contains('╭')).expect("top border 157");
-            assert_eq!(top_border.chars().count(), 157);
+            assert_eq!(top_border_width(&controller), 157);
         }
 
         fn stream_tall_reply(controller: &mut TerminalController<ScreenBackend>, lines: usize) {

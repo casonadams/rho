@@ -5,8 +5,7 @@ use rho::config::{Config, PermissionConfig};
 use rho::engine::eval::mock::{MockEngineConfig, mock_engine};
 use rho::engine::runner::TurnRequest;
 use rho::presentation::StructuredPresenter;
-use rho_engine::provider::adapter::{MockAdapter, ModelStreamEvent};
-use rho_harness_core::model::{ToolCall, ToolFunction};
+use rho_engine::provider::adapter::MockAdapter;
 use serde_json::json;
 use std::sync::Arc;
 
@@ -32,13 +31,7 @@ fn make_perm_engine(workspace: &std::path::Path, model: Arc<MockAdapter>, config
 }
 
 fn make_perm_model(cmd: &str, final_text: &'static str) -> Arc<MockAdapter> {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-        "call_1",
-        ToolFunction::new("bash", json!({"command": cmd})),
-    )))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text(final_text.to_string()))]);
-    model
+    crate::tool_then_text_model("bash", json!({"command": cmd}), final_text)
 }
 
 /// RHO_HOME pointed at a scratch dir, so permission rules come only from the test.

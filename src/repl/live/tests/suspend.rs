@@ -7,11 +7,16 @@ use crate::repl::input_reader::TerminalInputReader;
 use crate::repl::live::LiveIo;
 use crate::ui::interactive::{InteractiveState, TerminalController, UiEvent};
 
-#[tokio::test]
-async fn live_io_suspend_for_suspends_and_restores() {
+fn raw_mode_controller() -> (Arc<AtomicBool>, TerminalController<ModeTrackingTerminal>) {
     let raw_mode = Arc::new(AtomicBool::new(false));
     let backend = ModeTrackingTerminal::new(Arc::clone(&raw_mode));
-    let mut controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
+    let controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
+    (raw_mode, controller)
+}
+
+#[tokio::test]
+async fn live_io_suspend_for_suspends_and_restores() {
+    let (raw_mode, mut controller) = raw_mode_controller();
     assert!(raw_mode.load(Ordering::SeqCst));
 
     let (_tx, mut events) = mpsc::unbounded_channel::<UiEvent>();
@@ -36,9 +41,7 @@ async fn live_io_suspend_for_suspends_and_restores() {
 
 #[tokio::test]
 async fn live_io_suspend_for_async_suspends_and_restores() {
-    let raw_mode = Arc::new(AtomicBool::new(false));
-    let backend = ModeTrackingTerminal::new(Arc::clone(&raw_mode));
-    let mut controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
+    let (raw_mode, mut controller) = raw_mode_controller();
     assert!(raw_mode.load(Ordering::SeqCst));
 
     let (_tx, mut events) = mpsc::unbounded_channel::<UiEvent>();
@@ -64,9 +67,7 @@ async fn live_io_suspend_for_async_suspends_and_restores() {
 
 #[tokio::test]
 async fn live_io_suspend_for_drains_stale_events() {
-    let raw_mode = Arc::new(AtomicBool::new(false));
-    let backend = ModeTrackingTerminal::new(Arc::clone(&raw_mode));
-    let mut controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
+    let (_raw_mode, mut controller) = raw_mode_controller();
 
     let (_tx, mut events) = mpsc::unbounded_channel::<UiEvent>();
     let event = crossterm::event::Event::Key(crossterm::event::KeyEvent::new(

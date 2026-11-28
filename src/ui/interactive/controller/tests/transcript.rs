@@ -152,13 +152,27 @@ mod expansion {
 }
 
 mod redraw {
-    use super::super::fake::{Operation, controller, controller_with_size, write_count, wrote};
+    use super::super::fake::{
+        FakeTerminal, Operation, SharedOperations, SharedWidth, controller, controller_with_size, write_count, wrote,
+    };
     use super::standard_render;
     use crate::ui::interactive::TranscriptItem;
+    use crate::ui::interactive::controller::TerminalController;
     use crate::ui::interactive::controller::ansi::{
         CLEAR_SCREEN, CLEAR_SCREEN_AND_SCROLLBACK, CSI_BEGIN_SYNC_UPDATE, CSI_END_SYNC_UPDATE,
     };
     use crate::ui::theme::BlockStyle;
+    use test_case::test_case;
+
+    fn narrow_to_40_columns(
+        controller: &mut TerminalController<FakeTerminal>,
+        operations: &SharedOperations,
+        width: &SharedWidth,
+    ) {
+        operations.borrow_mut().clear();
+        width.set(40);
+        assert!(controller.refresh_size().unwrap());
+    }
 
     #[test]
     fn resize_replays_in_flight_streamed_output() {
@@ -167,45 +181,34 @@ mod redraw {
             .push_transcript_item(TranscriptItem::UserMessage("explain this".into()))
             .unwrap();
         controller.write_stream_output("partial streamed response").unwrap();
-        operations.borrow_mut().clear();
 
-        width.set(40);
-        assert!(controller.refresh_size().unwrap());
+        narrow_to_40_columns(&mut controller, &operations, &width);
 
         assert!(wrote(&operations.borrow(), "partial streamed response"));
     }
 
-    #[test]
-    fn committed_assistant_output_is_not_replayed_after_resize() {
+    #[test_case(
+        vec![TranscriptItem::UserMessage("explain this".into())],
+        TranscriptItem::AssistantText("completed response".into()),
+        "completed response";
+        "assistant"
+    )]
+    #[test_case(vec![], TranscriptItem::Thinking("considering".into()), "considering"; "thinking")]
+    fn committed_streamed_output_is_not_replayed_after_resize(
+        earlier: Vec<TranscriptItem>,
+        committed: TranscriptItem,
+        text: &str,
+    ) {
         let (mut controller, operations, width) = controller(60);
-        controller
-            .push_transcript_item(TranscriptItem::UserMessage("explain this".into()))
-            .unwrap();
-        controller.write_stream_output("completed response").unwrap();
-        controller
-            .push_transcript_item(TranscriptItem::AssistantText("completed response".into()))
-            .unwrap();
-        operations.borrow_mut().clear();
+        for item in earlier {
+            controller.push_transcript_item(item).unwrap();
+        }
+        controller.write_stream_output(text).unwrap();
+        controller.push_transcript_item(committed).unwrap();
 
-        width.set(40);
-        assert!(controller.refresh_size().unwrap());
+        narrow_to_40_columns(&mut controller, &operations, &width);
 
-        assert_eq!(write_count(&operations.borrow(), "completed response"), 1);
-    }
-
-    #[test]
-    fn committed_thinking_output_is_not_replayed_after_resize() {
-        let (mut controller, operations, width) = controller(60);
-        controller.write_stream_output("considering").unwrap();
-        controller
-            .push_transcript_item(TranscriptItem::Thinking("considering".into()))
-            .unwrap();
-        operations.borrow_mut().clear();
-
-        width.set(40);
-        assert!(controller.refresh_size().unwrap());
-
-        assert_eq!(write_count(&operations.borrow(), "considering"), 1);
+        assert_eq!(write_count(&operations.borrow(), text), 1);
     }
 
     #[test]
@@ -214,10 +217,8 @@ mod redraw {
         controller
             .push_transcript_item(TranscriptItem::UserMessage("hello world message".into()))
             .unwrap();
-        operations.borrow_mut().clear();
 
-        width.set(40);
-        assert!(controller.refresh_size().unwrap());
+        narrow_to_40_columns(&mut controller, &operations, &width);
 
         let ops = operations.borrow();
         assert!(ops.contains(&Operation::Write(CLEAR_SCREEN_AND_SCROLLBACK.into())));

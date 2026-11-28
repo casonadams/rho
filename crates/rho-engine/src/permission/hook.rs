@@ -53,21 +53,15 @@ impl PermissionHook {
     pub fn new(working_dir: Option<PathBuf>, presenter: Arc<dyn Presenter>) -> Self {
         let loaded = load_policy(working_dir.as_deref());
         report_policy_warnings(presenter.as_ref(), &loaded.warnings);
-        Self {
-            policy_dir: working_dir.clone(),
-            working_dir,
-            presenter,
-            policy: Arc::new(RwLock::new(loaded.policy)),
-            guard_evaluator: None,
-            guard_all_tools: false,
-            mcp_servers: Vec::new(),
-            prompt_lock: Arc::default(),
-            asker: None,
-        }
+        Self::from_policy(working_dir, presenter, loaded.policy)
     }
 
     #[cfg(test)]
     pub fn with_policy(working_dir: Option<PathBuf>, presenter: Arc<dyn Presenter>, policy: Policy) -> Self {
+        Self::from_policy(working_dir, presenter, policy)
+    }
+
+    fn from_policy(working_dir: Option<PathBuf>, presenter: Arc<dyn Presenter>, policy: Policy) -> Self {
         Self {
             policy_dir: working_dir.clone(),
             working_dir,
@@ -101,14 +95,7 @@ impl PermissionHook {
     pub fn for_working_dir(&self, working_dir: PathBuf) -> Self {
         Self {
             working_dir: Some(working_dir),
-            policy_dir: self.policy_dir.clone(),
-            presenter: self.presenter.clone(),
-            policy: self.policy.clone(),
-            guard_evaluator: self.guard_evaluator.clone(),
-            guard_all_tools: self.guard_all_tools,
-            mcp_servers: self.mcp_servers.clone(),
-            prompt_lock: self.prompt_lock.clone(),
-            asker: self.asker.clone(),
+            ..self.shared_copy()
         }
     }
 
@@ -116,6 +103,13 @@ impl PermissionHook {
     /// it is waiting for approval, so the interface can show or switch to it.
     #[must_use]
     pub fn for_agent(&self, asker: rho_harness_core::agents::AgentHandle) -> Self {
+        Self {
+            asker: Some(asker),
+            ..self.shared_copy()
+        }
+    }
+
+    fn shared_copy(&self) -> Self {
         Self {
             working_dir: self.working_dir.clone(),
             policy_dir: self.policy_dir.clone(),
@@ -125,7 +119,7 @@ impl PermissionHook {
             guard_all_tools: self.guard_all_tools,
             mcp_servers: self.mcp_servers.clone(),
             prompt_lock: self.prompt_lock.clone(),
-            asker: Some(asker),
+            asker: self.asker.clone(),
         }
     }
 

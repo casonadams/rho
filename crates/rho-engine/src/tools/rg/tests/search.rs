@@ -1,5 +1,5 @@
 use super::{fixture, search};
-use crate::test_support::assert_smart_case;
+use crate::test_support::{assert_hidden_respects_gitignore, assert_smart_case};
 use crate::tools::rg::RgOutputMode;
 
 #[tokio::test]
@@ -150,9 +150,12 @@ async fn gitignore_rules_are_respected_by_default() {
 #[tokio::test]
 async fn hidden_flag_includes_hidden_files_while_respecting_gitignore() {
     let dir = fixture();
-    let ignored = search(&dir, "secret", |args| args.hidden = Some(true)).await;
-    assert_eq!(ignored.content, "No matches found");
-
-    let dotfile = search(&dir, "hidden todo", |args| args.hidden = Some(true)).await;
-    assert_eq!(dotfile.content, "1 match in 1 file\n\n.hidden_file\n1:hidden todo");
+    assert_hidden_respects_gitignore(
+        async |pattern| search(&dir, pattern, |args| args.hidden = Some(true)).await,
+        "secret",
+        "No matches found",
+        "hidden todo",
+        "1 match in 1 file\n\n.hidden_file\n1:hidden todo",
+    )
+    .await;
 }

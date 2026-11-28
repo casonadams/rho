@@ -120,40 +120,36 @@ mod tests {
     use super::*;
     use test_case::test_case;
 
-    #[test]
-    fn catches_destructive_rm_patterns() {
-        let targets = ["rm -rf /", "rm -r ~", "rm -rf ..", "rm -rf *", "rm -rf /var/log"];
-        for cmd in targets {
-            let verdict = check_critical_danger(cmd).expect("should intercept destructive rm");
-            assert!(!verdict.safe);
-            assert!(verdict.reason.contains("filesystem wipe"));
-            assert!(verdict.action.unwrap().contains("Recursively deletes"));
-        }
+    #[test_case("rm -rf /"; "root")]
+    #[test_case("rm -r ~"; "home")]
+    #[test_case("rm -rf .."; "parent")]
+    #[test_case("rm -rf *"; "glob")]
+    #[test_case("rm -rf /var/log"; "system dir")]
+    fn catches_destructive_rm_patterns(cmd: &str) {
+        let verdict = check_critical_danger(cmd).expect("should intercept destructive rm");
+        assert!(!verdict.safe);
+        assert!(verdict.reason.contains("filesystem wipe"));
+        assert!(verdict.action.unwrap().contains("Recursively deletes"));
     }
 
-    #[test]
-    fn catches_obfuscated_and_split_rm_forms() {
-        let targets = [
-            "rm -r -f /",
-            "rm -rf \"/\"",
-            "\"rm\" -rf /",
-            "rm -rf \"$HOME\"",
-            "rm -rf $HOME",
-            "rm -rf ${HOME}/",
-            "rm --recursive --force /",
-            "rm -Rf ~",
-            "/bin/rm -rf /",
-            "sudo rm -rf /",
-            "env rm -fr /",
-            "rm -rf -- /",
-            "rm / -rf",
-            "echo ok && rm -r -f \"..\"",
-            "git status; rm -rf /*",
-            "\"git\" reset --hard HEAD",
-        ];
-        for cmd in targets {
-            assert!(check_critical_danger(cmd).is_some(), "{cmd}");
-        }
+    #[test_case("rm -r -f /"; "split flags")]
+    #[test_case("rm -rf \"/\""; "quoted root")]
+    #[test_case("\"rm\" -rf /"; "quoted command")]
+    #[test_case("rm -rf \"$HOME\""; "quoted home var")]
+    #[test_case("rm -rf $HOME"; "home var")]
+    #[test_case("rm -rf ${HOME}/"; "braced home var")]
+    #[test_case("rm --recursive --force /"; "long flags")]
+    #[test_case("rm -Rf ~"; "capital r")]
+    #[test_case("/bin/rm -rf /"; "absolute rm")]
+    #[test_case("sudo rm -rf /"; "sudo")]
+    #[test_case("env rm -fr /"; "env wrapper")]
+    #[test_case("rm -rf -- /"; "double dash")]
+    #[test_case("rm / -rf"; "trailing flags")]
+    #[test_case("echo ok && rm -r -f \"..\""; "chained parent")]
+    #[test_case("git status; rm -rf /*"; "sequenced root glob")]
+    #[test_case("\"git\" reset --hard HEAD"; "quoted git reset")]
+    fn catches_obfuscated_and_split_rm_forms(cmd: &str) {
+        assert!(check_critical_danger(cmd).is_some(), "{cmd}");
     }
 
     fn intercepted(cmd: &str) -> GuardVerdict {
@@ -183,25 +179,20 @@ mod tests {
         assert_eq!(intercepted(cmd).action.as_deref(), Some(action));
     }
 
-    #[test]
-    fn ordinary_commands_are_not_intercepted() {
-        let ok = [
-            "rm -r build",
-            "rm -rf ./target",
-            "rm -rf \"$HOME/project/tmp\"",
-            "rm -f /tmp/a.log",
-            "rm /",
-            "rm -- -r /",
-            "rm -rf target",
-            "rm file.txt",
-            "rm -f test.log",
-            "git status",
-            "git reset HEAD file.txt",
-            "cargo test",
-            "echo 'hello world'",
-        ];
-        for cmd in ok {
-            assert!(check_critical_danger(cmd).is_none(), "{cmd}");
-        }
+    #[test_case("rm -r build"; "relative dir")]
+    #[test_case("rm -rf ./target"; "dot relative dir")]
+    #[test_case("rm -rf \"$HOME/project/tmp\""; "home subdir")]
+    #[test_case("rm -f /tmp/a.log"; "single tmp file")]
+    #[test_case("rm /"; "non recursive root")]
+    #[test_case("rm -- -r /"; "flag after double dash")]
+    #[test_case("rm -rf target"; "target dir")]
+    #[test_case("rm file.txt"; "plain file")]
+    #[test_case("rm -f test.log"; "forced file")]
+    #[test_case("git status"; "git status")]
+    #[test_case("git reset HEAD file.txt"; "soft git reset")]
+    #[test_case("cargo test"; "cargo test")]
+    #[test_case("echo 'hello world'"; "echo")]
+    fn ordinary_commands_are_not_intercepted(cmd: &str) {
+        assert!(check_critical_danger(cmd).is_none(), "{cmd}");
     }
 }

@@ -161,47 +161,31 @@ fn test_completion_request() -> ModelCompletionRequest {
     }
 }
 
-use crate::test_support::{ScriptedTokenProvider, dead_port_url, serve_raw_http};
-use std::sync::atomic::Ordering;
+use crate::test_support::{
+    assert_refreshes_once_after_401, dead_port_url, failure_after_401_with_failed_refresh, serve_raw_http,
+};
 
-#[tokio::test]
-async fn open_stream_retries_on_401_with_forced_token_refresh() {
-    let r401 = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
-    let r200 = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 11\r\nConnection: close\r\n\r\ndata: {}\n\n";
-    let url = serve_raw_http(vec![r401.to_string(), r200.to_string()]).await;
+const SSE_OK_RESPONSE: &str =
+    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 11\r\nConnection: close\r\n\r\ndata: {}\n\n";
 
-    let provider = ScriptedTokenProvider::new(Ok("token-initial"), Ok("token-refreshed"));
-    let refresh_count = provider.refresh_count.clone();
+async fn open_with_provider(
+    url: String,
+    provider: std::sync::Arc<dyn crate::auth::token::TokenProvider>,
+) -> crate::provider::error::HttpResult {
     let client = AntigravityClient::with_token_provider(provider, "test-project", "gemini-2.5-pro").with_endpoint(url);
-
-    assert!(client.open_stream(&test_completion_request()).await.is_ok());
-    assert_eq!(refresh_count.load(Ordering::SeqCst), 1);
+    client.open_stream(&test_completion_request()).await
 }
 
+#[test_case(SSE_OK_RESPONSE, None; "retry succeeds")]
+#[test_case(crate::test_support::UNAUTHORIZED_RESPONSE, Some(401); "retry fails")]
 #[tokio::test]
-async fn open_stream_stops_after_single_retry_if_401_persists() {
-    let r401 = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
-    let url = serve_raw_http(vec![r401.to_string(), r401.to_string()]).await;
-
-    let provider = ScriptedTokenProvider::new(Ok("token-1"), Ok("token-refreshed"));
-    let refresh_count = provider.refresh_count.clone();
-    let client = AntigravityClient::with_token_provider(provider, "test-project", "gemini-2.5-pro").with_endpoint(url);
-
-    let err = client.open_stream(&test_completion_request()).await.unwrap_err();
-    assert_eq!(
-        (err.status_code(), refresh_count.load(Ordering::SeqCst)),
-        (Some(401), 1)
-    );
+async fn open_stream_refreshes_once_after_401(retry_response: &str, expected_status: Option<u16>) {
+    assert_refreshes_once_after_401(retry_response, expected_status, open_with_provider).await;
 }
 
 #[tokio::test]
 async fn open_stream_fails_immediately_if_refresh_fails() {
-    let r401 = "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
-    let url = serve_raw_http(vec![r401.to_string(), r401.to_string()]).await;
-
-    let provider = ScriptedTokenProvider::new(Ok("stale-token"), Err("token revoked"));
-    let client = AntigravityClient::with_token_provider(provider, "test-project", "gemini-2.5-pro").with_endpoint(url);
-    let err = client.open_stream(&test_completion_request()).await.unwrap_err();
+    let err = failure_after_401_with_failed_refresh("token revoked", open_with_provider).await;
     assert_eq!(err, HttpFailure::Local("token revoked".to_string()));
 }
 

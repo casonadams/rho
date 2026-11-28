@@ -229,10 +229,15 @@ mod tests {
         assert_eq!(is_sgr_reset(sequence), resets);
     }
 
+    fn cursor_after(width: usize, text: &str) -> Cursor {
+        let mut cursor = Cursor::new(width);
+        text.chars().for_each(|c| cursor.advance(c));
+        cursor
+    }
+
     #[test]
     fn a_full_row_waits_to_wrap_until_the_next_character() {
-        let mut cursor = Cursor::new(4);
-        "abcd".chars().for_each(|c| cursor.advance(c));
+        let mut cursor = cursor_after(4, "abcd");
         assert_eq!((cursor.column(), cursor.wrap_pending()), (0, true));
         assert!(cursor.wraps_before('e'));
         assert!(!cursor.wraps_before('\u{301}'));
@@ -242,8 +247,7 @@ mod tests {
 
     #[test]
     fn a_wide_character_that_does_not_fit_moves_to_the_next_row() {
-        let mut cursor = Cursor::new(4);
-        "abc".chars().for_each(|c| cursor.advance(c));
+        let mut cursor = cursor_after(4, "abc");
         assert!(cursor.wraps_before('\u{754c}'));
         cursor.advance('\u{754c}');
         assert_eq!(cursor.column(), 2);
@@ -251,8 +255,7 @@ mod tests {
 
     #[test]
     fn a_zero_width_character_keeps_a_pending_wrap() {
-        let mut cursor = Cursor::new(2);
-        "ab".chars().for_each(|c| cursor.advance(c));
+        let mut cursor = cursor_after(2, "ab");
         cursor.advance('\u{301}');
         assert!(cursor.wrap_pending());
     }

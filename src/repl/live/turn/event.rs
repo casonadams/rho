@@ -8,10 +8,11 @@ use crate::engine::runner::CancellationSignal;
 use crate::error::Result;
 use crate::repl::interactive::{CompletionSet, InteractiveHistory};
 use crate::repl::live::agent_focus;
-use crate::repl::live::autocomplete::{AutocompleteKeyResult, handle_autocomplete_key, update_autocomplete_state};
+use crate::repl::live::autocomplete::{AutocompleteKeyResult, handle_autocomplete_key};
 use crate::repl::live::modal::actions::{apply_shared_modal_action, open_shared_help_modal, save_or_print_thinking};
-use crate::repl::live::modal::{ModalKeyResult, agents, handle_modal_key, handle_modal_paste};
-use crate::ui::interactive::{Activity, TerminalBackend, UiAction};
+use crate::repl::live::modal::{ModalKeyResult, agents, handle_modal_key};
+use crate::repl::live::navigation::paste_text;
+use crate::ui::interactive::{Activity, TerminalBackend};
 
 pub(super) struct TurnInputResources<'a> {
     pub history: &'a mut InteractiveHistory,
@@ -24,14 +25,6 @@ fn handle_resize<B: TerminalBackend>(lp: &mut TurnLoop<'_, B>, cols: u16, rows: 
     let resized = lp.controller.resize_to(usize::from(cols), usize::from(rows))? || lp.controller.refresh_size()?;
     if resized {
         lp.session.renderer.set_width(lp.controller.width());
-    }
-    lp.batch.flush(lp.controller, true)
-}
-
-fn handle_paste<B: TerminalBackend>(lp: &mut TurnLoop<'_, B>, completions: &CompletionSet, text: String) -> Result<()> {
-    if !handle_modal_paste(lp.controller, &text) {
-        lp.controller.state_mut().apply(UiAction::Paste(text));
-        update_autocomplete_state(lp.controller, completions);
     }
     lp.batch.flush(lp.controller, true)
 }
@@ -63,7 +56,7 @@ pub(super) async fn dispatch_turn_input<B: TerminalBackend>(
             Ok(false)
         }
         Event::Paste(text) => {
-            handle_paste(lp, res.completions, text)?;
+            paste_text(lp.controller, &mut lp.batch, text, res.completions)?;
             Ok(false)
         }
         Event::FocusGained => {

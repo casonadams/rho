@@ -19,13 +19,8 @@ use rho_harness_core::presentation::summary::{
     to_relative_path,
 };
 use rho_harness_core::presentation::{BlockDisplay, FileChange, SessionStatus, ToolLine, WelcomeDisplay};
+use rho_test_support::assert_mentions;
 use test_case::test_case;
-
-fn assert_contains_all(s: &str, items: &[&str]) {
-    for item in items {
-        assert!(s.contains(item));
-    }
-}
 
 // =========================================================================
 // Formatters Tests
@@ -41,48 +36,39 @@ fn edit_diff(args: &serde_json::Value, theme: &Theme) -> Option<String> {
     format_edit_diff(request, theme)
 }
 
-#[test]
-fn test_format_edit_diff_renders_removals_and_additions() {
-    let theme = Theme::default();
-    let args = serde_json::json!({
-        "path": "src/main.rs",
-        "edits": [
-            {
-                "oldText": "let x = 1;",
-                "newText": "let x = 2;\nlet y = 3;"
-            }
-        ]
-    });
-    let diff = edit_diff(&args, &theme).unwrap();
-    assert!(!diff.contains("```diff") && !diff.contains("```"));
-    assert_contains_all(&diff, &["- let x = 1;", "+ let x = 2;", "+ let y = 3;"]);
-    assert!(diff.ends_with('\n'));
+fn single_edit_args(old_text: &str, new_text: &str, line: Option<u64>) -> serde_json::Value {
+    let mut edit = serde_json::json!({ "oldText": old_text, "newText": new_text });
+    if let Some(line) = line {
+        edit["line"] = line.into();
+    }
+    serde_json::json!({ "path": "src/main.rs", "edits": [edit] })
 }
 
-#[test]
-fn test_format_edit_diff_intra_line_word_highlighting() {
-    let theme = Theme::default();
-    let args = serde_json::json!({
-        "path": "src/main.rs",
-        "edits": [
-            {
-                "oldText": "    let old_val = 10;",
-                "newText": "    let new_val = 10;"
-            }
-        ]
-    });
-    let diff = edit_diff(&args, &theme).unwrap();
-    assert!(!diff.contains("```diff") && !diff.contains("```"));
-    assert_contains_all(
-        &diff,
-        &[
-            "-     let ",
-            "+     let ",
-            "\x1b[7mold_val\x1b[27m",
-            "\x1b[7mnew_val\x1b[27m",
-            " = 10;",
-        ],
-    );
+#[test_case(
+    "let x = 1;",
+    "let x = 2;\nlet y = 3;",
+    None,
+    &["- let x = 1;", "+ let x = 2;", "+ let y = 3;"];
+    "removals and additions"
+)]
+#[test_case(
+    "    let old_val = 10;",
+    "    let new_val = 10;",
+    None,
+    &["-     let ", "+     let ", "\x1b[7mold_val\x1b[27m", "\x1b[7mnew_val\x1b[27m", " = 10;"];
+    "intra line word highlighting"
+)]
+#[test_case(
+    "let a = 1;\nlet b = 2;",
+    "let a = 10;\nlet b = 20;",
+    Some(42),
+    &[" 42 │ ", " 43 │ ", "- let a = 1;", "+ let a = 10;"];
+    "explicit line number"
+)]
+fn test_format_edit_diff_shows_changed_lines(old_text: &str, new_text: &str, line: Option<u64>, contains: &[&str]) {
+    let diff = edit_diff(&single_edit_args(old_text, new_text, line), &Theme::default()).unwrap();
+    assert_mentions(&diff, contains, &["```diff", "```"]);
+    assert!(diff.ends_with('\n'), "{diff:?}");
 }
 
 #[test]
@@ -93,8 +79,11 @@ fn test_format_write_preview_syntax_highlighting() {
         "content": "def main():\n    print('hello')"
     });
     let preview = write_preview(&args, &theme, false, 60).unwrap();
-    assert!(!preview.contains("```diff") && !preview.contains("```") && !preview.contains("+ def main():"));
-    assert_contains_all(&preview, &["def", "main", "print", "hello", "  1 │ ", "  2 │ "]);
+    assert_mentions(
+        &preview,
+        &["def", "main", "print", "hello", "  1 │ ", "  2 │ "],
+        &["```diff", "```", "+ def main():"],
+    );
 }
 
 #[test]
@@ -215,26 +204,6 @@ fn collapsed_write_preview_grows_to_ten_rows_and_never_shrinks() {
 }
 
 #[test]
-fn test_format_edit_diff_with_explicit_line_number() {
-    let theme = Theme::default();
-    let args = serde_json::json!({
-        "path": "src/main.rs",
-        "edits": [
-            {
-                "oldText": "let a = 1;\nlet b = 2;",
-                "newText": "let a = 10;\nlet b = 20;",
-                "line": 42
-            }
-        ]
-    });
-    let diff = edit_diff(&args, &theme).unwrap();
-    assert!(diff.contains(" 42 │ "));
-    assert!(diff.contains(" 43 │ "));
-    assert!(diff.contains("- let a = 1;"));
-    assert!(diff.contains("+ let a = 10;"));
-}
-
-#[test]
 fn test_format_edit_diff_locates_line_from_file_on_disk() {
     let theme = Theme::default();
     let temp_dir = rho_test_support::TestDir::new();
@@ -253,11 +222,11 @@ fn test_format_edit_diff_locates_line_from_file_on_disk() {
     });
 
     let diff_before = edit_diff(&args, &theme).unwrap();
-    assert_contains_all(&diff_before, &["  4 │ ", "target", "replaced"]);
+    assert_mentions(&diff_before, &["  4 │ ", "target", "replaced"], &[]);
 
     std::fs::write(&file_path, "line 1\nline 2\nline 3\nreplaced line\nline 5\n").unwrap();
     let diff_after = edit_diff(&args, &theme).unwrap();
-    assert_contains_all(&diff_after, &["  4 │ ", "target", "replaced"]);
+    assert_mentions(&diff_after, &["  4 │ ", "target", "replaced"], &[]);
 }
 
 #[test]
@@ -277,7 +246,7 @@ fn test_format_edit_diff_multi_edit_resolves_lines_from_single_read() {
     });
 
     let diff = edit_diff(&args, &theme).unwrap();
-    assert_contains_all(&diff, &["  1 │ ", "  3 │ ", "first", "second"]);
+    assert_mentions(&diff, &["  1 │ ", "  3 │ ", "first", "second"], &[]);
 }
 
 #[test]
@@ -311,7 +280,7 @@ fn test_format_gutter_prefix_formats_aligned_and_dimmed() {
 fn format_read_expanded_numbers_every_row(raw: &str, args: serde_json::Value, expected: &[&str]) {
     let theme = Theme::default();
     let formatted = format_read_expanded(raw, &args, &theme).unwrap();
-    assert_contains_all(&formatted, expected);
+    assert_mentions(&formatted, expected, &[]);
 }
 
 #[test]
@@ -321,11 +290,11 @@ fn test_format_read_expanded_with_continuation_notice() {
     let raw =
         "     1\tfn main() {\n     2\t    println!(\"hello\");\n\n[10 more lines in file. Use offset=3 to continue.]\n";
     let formatted = format_read_expanded(raw, &args, &theme).unwrap();
-    assert_contains_all(
+    assert_mentions(
         &formatted,
         &["  1 │ ", "  2 │ ", "[10 more lines in file. Use offset=3 to continue.]"],
+        &["  3 │ [10 more lines"],
     );
-    assert!(!formatted.contains("  3 │ [10 more lines"));
 }
 
 #[test]
@@ -620,25 +589,28 @@ fn a_subagent_started_in_the_background_shows_the_watch_hint_to_the_user_only() 
     assert!(!finished.contains(hint) && !failed.contains(hint));
 }
 
-#[test]
-fn finished_read_block_includes_elapsed_duration() {
-    let output = finished_output(
-        ToolLine::new("read", serde_json::json!({"path": "src/main.rs"}))
-            .with_output("hello world")
-            .with_output_summary("hello world")
-            .with_duration_ms(50),
-    );
-    assert!(output.contains("read") && output.contains("src/main.rs"));
-    assert!(output.contains("Took 50ms"));
-}
-
-#[test]
-fn finished_read_block_includes_line_range_styling() {
-    let output = finished_output(ToolLine::new(
-        "read",
-        serde_json::json!({"path": "src/lib.rs", "offset": 10, "limit": 20}),
-    ));
-    assert!(output.contains("read") && output.contains("src/lib.rs") && output.contains(":10-29"));
+#[test_case(
+    ToolLine::new("read", serde_json::json!({"path": "src/main.rs"}))
+        .with_output("hello world")
+        .with_output_summary("hello world")
+        .with_duration_ms(50),
+    &["read", "src/main.rs", "Took 50ms"];
+    "read with elapsed duration"
+)]
+#[test_case(
+    ToolLine::new("read", serde_json::json!({"path": "src/lib.rs", "offset": 10, "limit": 20})),
+    &["read", "src/lib.rs", ":10-29"];
+    "read with line range"
+)]
+#[test_case(
+    ToolLine::new("web_search", serde_json::json!({"query": "serde release"}))
+        .with_output("results")
+        .with_output_summary("results"),
+    &["web_search", "\"serde release\""];
+    "search displays cleanly"
+)]
+fn finished_tool_block_shows_its_header_details(tool: ToolLine, contains: &[&str]) {
+    assert_mentions(&finished_output(tool), contains, &[]);
 }
 
 #[test]
@@ -711,17 +683,6 @@ fn untimed_tool_card_has_no_took_line() {
     let mut content = String::new();
     crate::ui::render::card::append_tool_details(&mut content, &untimed, 80, finished_view(), &theme);
     assert!(!content.contains("Took"));
-}
-
-#[test]
-fn search_tool_displays_cleanly() {
-    let output = finished_output(
-        ToolLine::new("web_search", serde_json::json!({"query": "serde release"}))
-            .with_output("results")
-            .with_output_summary("results"),
-    );
-    assert!(output.contains("web_search"));
-    assert!(output.contains("\"serde release\""));
 }
 
 // =========================================================================

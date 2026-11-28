@@ -123,6 +123,7 @@ pub(crate) fn is_image(bytes: &[u8], content_type: &str, url: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn test_charset_from_bom() {
@@ -179,54 +180,33 @@ mod tests {
         assert!(!is_pdf(b"not a pdf", "text/plain"));
     }
 
-    #[test]
-    fn test_image_detection_by_content_type() {
-        assert_eq!(image_mime_type(&[], "image/png; charset=utf-8", ""), Some("image/png"));
-        assert_eq!(image_mime_type(&[], "IMAGE/JPEG", ""), Some("image/jpeg"));
-        assert_eq!(image_mime_type(&[], "image/webp", ""), Some("image/webp"));
-        assert_eq!(image_mime_type(&[], "image/gif", ""), Some("image/gif"));
-        assert_eq!(image_mime_type(&[], "image/svg+xml", ""), Some("image/svg+xml"));
-        assert_eq!(image_mime_type(&[], "text/html", ""), None);
+    const OCTET: &str = "application/octet-stream";
+
+    #[test_case(b"", "image/png; charset=utf-8", "", Some("image/png"); "content type with parameters")]
+    #[test_case(b"", "IMAGE/JPEG", "", Some("image/jpeg"); "content type in upper case")]
+    #[test_case(b"", "image/webp", "", Some("image/webp"); "webp content type")]
+    #[test_case(b"", "image/gif", "", Some("image/gif"); "gif content type")]
+    #[test_case(b"", "image/svg+xml", "", Some("image/svg+xml"); "svg content type")]
+    #[test_case(b"", "text/html", "", None; "html content type")]
+    #[test_case(b"\x89PNG\r\n\x1a\n\x00", OCTET, "", Some("image/png"); "png magic")]
+    #[test_case(b"\xff\xd8\xff\xe0", OCTET, "", Some("image/jpeg"); "jpeg magic")]
+    #[test_case(b"GIF89a...", OCTET, "", Some("image/gif"); "gif magic")]
+    #[test_case(b"RIFF\x00\x00\x00\x00WEBPVP8", OCTET, "", Some("image/webp"); "webp magic")]
+    #[test_case(b"<svg viewBox='0 0 10 10'></svg>", OCTET, "", Some("image/svg+xml"); "svg markup")]
+    #[test_case(b"", OCTET, "https://example.com/chart.PNG?raw=1", Some("image/png"); "png extension with query")]
+    #[test_case(b"", "", "https://example.com/photo.jpeg#heading", Some("image/jpeg"); "jpeg extension with fragment")]
+    #[test_case(b"", "", "https://example.com/logo.svg", Some("image/svg+xml"); "svg extension")]
+    fn image_type_comes_from_content_type_magic_bytes_or_url(
+        body: &[u8],
+        content_type: &str,
+        url: &str,
+        expected: Option<&str>,
+    ) {
+        assert_eq!(image_mime_type(body, content_type, url), expected);
     }
 
     #[test]
-    fn test_image_detection_by_magic_bytes() {
-        assert_eq!(
-            image_mime_type(b"\x89PNG\r\n\x1a\n\x00", "application/octet-stream", ""),
-            Some("image/png")
-        );
-        assert_eq!(
-            image_mime_type(b"\xff\xd8\xff\xe0", "application/octet-stream", ""),
-            Some("image/jpeg")
-        );
-        assert_eq!(
-            image_mime_type(b"GIF89a...", "application/octet-stream", ""),
-            Some("image/gif")
-        );
-        assert_eq!(
-            image_mime_type(b"RIFF\x00\x00\x00\x00WEBPVP8", "application/octet-stream", ""),
-            Some("image/webp")
-        );
-        assert_eq!(
-            image_mime_type(b"<svg viewBox='0 0 10 10'></svg>", "application/octet-stream", ""),
-            Some("image/svg+xml")
-        );
-    }
-
-    #[test]
-    fn test_image_detection_by_url_extension() {
-        assert_eq!(
-            image_mime_type(&[], "application/octet-stream", "https://example.com/chart.PNG?raw=1"),
-            Some("image/png")
-        );
-        assert_eq!(
-            image_mime_type(&[], "", "https://example.com/photo.jpeg#heading"),
-            Some("image/jpeg")
-        );
-        assert_eq!(
-            image_mime_type(&[], "", "https://example.com/logo.svg"),
-            Some("image/svg+xml")
-        );
+    fn is_image_follows_the_url_extension() {
         assert!(is_image(&[], "", "https://example.com/diagram.webp"));
         assert!(!is_image(&[], "text/plain", "https://example.com/notes.txt"));
     }

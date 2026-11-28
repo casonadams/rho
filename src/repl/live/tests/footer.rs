@@ -54,22 +54,7 @@ async fn sync_turn_footer_updates_in_flight_tokens_and_detects_changes() {
     );
 }
 
-#[tokio::test]
-async fn refresh_footer_keeps_activity_running_tool_and_active_tool() {
-    let temp = rho_test_support::TestDir::new();
-    let config = Config {
-        provider: "local".to_string(),
-        model: "llama3.2".to_string(),
-        sessions_dir: temp.join("sessions"),
-        ..Default::default()
-    };
-    let auth_store = AuthStore::default();
-    let engine = AgentEngineBuilder::new(config.clone(), auth_store.clone())
-        .build()
-        .await
-        .unwrap();
-    let session = crate::repl::ReplSession::new(config, auth_store, None);
-
+fn busy_state() -> InteractiveState {
     let mut state = InteractiveState::default();
     state.footer_mut().activity = Activity::Working;
     state.footer_mut().running_tool = Some("bash".to_string());
@@ -77,6 +62,14 @@ async fn refresh_footer_keeps_activity_running_tool_and_active_tool() {
         "bash".to_string(),
         serde_json::json!({"command": "sleep 30"}),
     )));
+    state
+}
+
+#[tokio::test]
+async fn refresh_footer_keeps_activity_running_tool_and_active_tool() {
+    let temp = rho_test_support::TestDir::new();
+    let (session, engine) = crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await;
+    let mut state = busy_state();
 
     refresh_footer(&mut state, &session, &engine);
 
@@ -88,26 +81,8 @@ async fn refresh_footer_keeps_activity_running_tool_and_active_tool() {
 #[tokio::test]
 async fn update_footer_resets_activity_running_tool_and_active_tool() {
     let temp = rho_test_support::TestDir::new();
-    let config = Config {
-        provider: "local".to_string(),
-        model: "llama3.2".to_string(),
-        sessions_dir: temp.join("sessions"),
-        ..Default::default()
-    };
-    let auth_store = AuthStore::default();
-    let engine = AgentEngineBuilder::new(config.clone(), auth_store.clone())
-        .build()
-        .await
-        .unwrap();
-    let session = crate::repl::ReplSession::new(config, auth_store, None);
-
-    let mut state = InteractiveState::default();
-    state.footer_mut().activity = Activity::Working;
-    state.footer_mut().running_tool = Some("bash".to_string());
-    state.set_active_tool(Some(RunningTool::new(
-        "bash".to_string(),
-        serde_json::json!({"command": "sleep 30"}),
-    )));
+    let (session, engine) = crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await;
+    let mut state = busy_state();
 
     update_footer(&mut state, &session, &engine);
 
@@ -122,18 +97,7 @@ async fn test_quota_harness() -> (
     rho_test_support::TestDir,
 ) {
     let temp = rho_test_support::TestDir::new();
-    let config = Config {
-        provider: "antigravity".to_string(),
-        model: "gemini-2.5-pro".to_string(),
-        sessions_dir: temp.join("sessions"),
-        ..Default::default()
-    };
-    let auth_store = AuthStore::default();
-    let engine = AgentEngineBuilder::new(config.clone(), auth_store.clone())
-        .build()
-        .await
-        .unwrap();
-    let session = crate::repl::ReplSession::new(config, auth_store, None);
+    let (session, engine) = crate::repl::built_session_and_engine(&temp, "antigravity", "gemini-2.5-pro").await;
     (engine, session, temp)
 }
 

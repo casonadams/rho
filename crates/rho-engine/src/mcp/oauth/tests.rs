@@ -177,15 +177,69 @@ impl OAuthLoginCallbacks for Browser {
     }
 }
 
-fn transport(base: &str, store: &McpTokenStore) -> Arc<McpTransport> {
-    let oauth = Arc::new(McpOAuth::new("srv", format!("{base}/mcp"), store.clone()));
-    McpTransport::new_http(
-        format!("{base}/mcp"),
-        McpTransportKind::StreamableHttp,
-        Default::default(),
-        None,
-        Some(oauth),
-    )
+struct Fixture {
+    base: String,
+    state: Shared,
+    store: McpTokenStore,
+    dir: crate::test_support::TestDir,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let (base, state) = fake_server().await;
+        let dir = crate::test_support::TestDir::new();
+        let store = McpTokenStore::in_config_dir(&dir);
+        Self {
+            base,
+            state,
+            store,
+            dir,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("{}/mcp", self.base)
+    }
+
+    fn tokens(&self, access_token: &str, refresh_token: Option<&str>) -> McpTokens {
+        McpTokens {
+            access_token: access_token.into(),
+            refresh_token: refresh_token.map(String::from),
+            expires_at_ms: None,
+            token_endpoint: format!("{}/auth/token", self.base),
+            client_id: "c".into(),
+            client_secret: None,
+            resource: self.url(),
+            server_url: None,
+        }
+    }
+
+    fn transport(&self) -> Arc<McpTransport> {
+        let oauth = Arc::new(McpOAuth::new("srv", self.url(), self.store.clone()));
+        McpTransport::new_http(
+            self.url(),
+            McpTransportKind::StreamableHttp,
+            Default::default(),
+            None,
+            Some(oauth),
+        )
+    }
+
+    async fn login(&self, config: Option<&McpOAuthConfig>) -> HashMap<String, String> {
+        let browser = Browser::default();
+        let url = self.url();
+        let request = LoginRequest {
+            server: "srv",
+            url: &url,
+            config,
+        };
+        login(request, &self.store, &browser).await.unwrap();
+        query(&browser.auth_url.lock().unwrap().clone().unwrap())
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.state.lock().unwrap().seen.clone()
+    }
 }
 
 fn query(url: &str) -> HashMap<String, String> {
@@ -194,10 +248,8 @@ fn query(url: &str) -> HashMap<String, String> {
 
 #[tokio::test]
 async fn unauthenticated_requests_point_to_the_login_command() {
-    let (base, _state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
-    let err = transport(&base, &store).request("tools/list", None).await.unwrap_err();
+    let fx = Fixture::new().await;
+    let err = fx.transport().request("tools/list", None).await.unwrap_err();
     assert!(
         err.to_string().contains("MCP server 'srv' requires authorization"),
         "{err}"
@@ -207,31 +259,17 @@ async fn unauthenticated_requests_point_to_the_login_command() {
 
 #[tokio::test]
 async fn login_discovers_registers_and_authorizes_then_requests_carry_the_token() {
-    let (base, state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
-    let browser = Browser::default();
-    let url = format!("{base}/mcp");
-    login(
-        LoginRequest {
-            server: "srv",
-            url: &url,
-            config: None,
-        },
-        &store,
-        &browser,
-    )
-    .await
-    .unwrap();
+    let fx = Fixture::new().await;
+    let url = fx.url();
+    let auth = fx.login(None).await;
 
-    let auth = query(&browser.auth_url.lock().unwrap().clone().unwrap());
     assert_eq!(auth["client_id"], "dyn-client");
     assert_eq!(auth["resource"], url);
     assert_eq!(auth["scope"], "tools:read");
     assert_eq!(auth["code_challenge_method"], "S256");
     assert!(auth["redirect_uri"].starts_with("http://localhost:"));
 
-    let seen = state.lock().unwrap().seen.clone();
+    let seen = fx.seen();
     let register = seen.iter().find(|r| r.path == "/auth/register").unwrap();
     let register_json: serde_json::Value = serde_json::from_str(&register.body).unwrap();
     assert_eq!(register_json["redirect_uris"][0], auth["redirect_uri"]);
@@ -241,98 +279,71 @@ async fn login_discovers_registers_and_authorizes_then_requests_carry_the_token(
     assert_eq!(form_value(&exchange.body, "resource").as_deref(), Some(url.as_str()));
     assert!(form_value(&exchange.body, "code_verifier").is_some());
 
-    let stored = store.load("srv").await.unwrap().unwrap();
+    let stored = fx.store.load("srv").await.unwrap().unwrap();
     assert_eq!(stored.access_token, "tok-1");
     assert_eq!(stored.client_id, "dyn-client");
-    assert!(store.is_signed_in("srv"));
+    assert!(fx.store.is_signed_in("srv"));
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = std::fs::metadata(dir.join(TOKEN_FILE)).unwrap().permissions().mode();
+        let mode = std::fs::metadata(fx.dir.join(TOKEN_FILE)).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
     }
 
-    let value = transport(&base, &store).request("tools/list", None).await.unwrap();
+    let value = fx.transport().request("tools/list", None).await.unwrap();
     assert_eq!(value, serde_json::json!({ "ok": true }));
 }
 
 #[tokio::test]
 async fn a_rejected_token_is_refreshed_once_and_the_request_retried() {
-    let (base, state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
-    store
-        .save(
-            "srv",
-            McpTokens {
-                access_token: "stale".into(),
-                refresh_token: Some("ref-1".into()),
-                expires_at_ms: None,
-                token_endpoint: format!("{base}/auth/token"),
-                client_id: "dyn-client".into(),
-                client_secret: None,
-                resource: format!("{base}/mcp"),
-                server_url: None,
-            },
-        )
-        .await
-        .unwrap();
+    let fx = Fixture::new().await;
+    let tokens = McpTokens {
+        client_id: "dyn-client".into(),
+        ..fx.tokens("stale", Some("ref-1"))
+    };
+    fx.store.save("srv", tokens).await.unwrap();
 
-    let value = transport(&base, &store).request("tools/list", None).await.unwrap();
+    let value = fx.transport().request("tools/list", None).await.unwrap();
     assert_eq!(value, serde_json::json!({ "ok": true }));
-    let stored = store.load("srv").await.unwrap().unwrap();
+    let stored = fx.store.load("srv").await.unwrap().unwrap();
     assert_eq!(stored.access_token, "tok-2");
     assert_eq!(stored.refresh_token.as_deref(), Some("ref-2"));
 
-    state.lock().unwrap().reject_all = true;
-    let err = transport(&base, &store).request("tools/list", None).await.unwrap_err();
+    fx.state.lock().unwrap().reject_all = true;
+    let err = fx.transport().request("tools/list", None).await.unwrap_err();
     assert!(err.to_string().contains("/mcp login srv"), "{err}");
-    assert_eq!(state.lock().unwrap().refreshes, 2);
+    assert_eq!(fx.state.lock().unwrap().refreshes, 2);
 }
 
 #[tokio::test]
 async fn expired_tokens_are_refreshed_before_the_request() {
-    let (base, state) = fake_server().await;
-    state.lock().unwrap().accepted_token = "tok-2".into();
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
+    let fx = Fixture::new().await;
+    fx.state.lock().unwrap().accepted_token = "tok-2".into();
     let tokens = McpTokens {
-        access_token: "old".into(),
-        refresh_token: Some("ref-1".into()),
         expires_at_ms: Some(0),
-        token_endpoint: format!("{base}/auth/token"),
-        client_id: "c".into(),
         client_secret: Some("s".into()),
-        resource: format!("{base}/mcp"),
-        server_url: None,
+        ..fx.tokens("old", Some("ref-1"))
     };
-    store.save("srv", tokens).await.unwrap();
-    transport(&base, &store).request("tools/list", None).await.unwrap();
-    let seen = state.lock().unwrap().seen.clone();
+    fx.store.save("srv", tokens).await.unwrap();
+    fx.transport().request("tools/list", None).await.unwrap();
+    let seen = fx.seen();
     let mcp_calls: Vec<&Seen> = seen.iter().filter(|r| r.path == "/mcp").collect();
     assert_eq!(mcp_calls.len(), 1, "no wasted 401 round trip");
     let refresh = seen.iter().find(|r| r.path == "/auth/token").unwrap();
     assert_eq!(form_value(&refresh.body, "client_secret").as_deref(), Some("s"));
-    assert_eq!(form_value(&refresh.body, "resource"), Some(format!("{base}/mcp")));
+    assert_eq!(form_value(&refresh.body, "resource"), Some(fx.url()));
 }
 
 #[tokio::test]
 async fn a_failed_refresh_asks_the_user_to_sign_in_again() {
-    let (base, _state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
+    let fx = Fixture::new().await;
     let tokens = McpTokens {
-        access_token: "old".into(),
-        refresh_token: Some("revoked".into()),
         expires_at_ms: Some(0),
-        token_endpoint: format!("{base}/no-such-token-endpoint"),
-        client_id: "c".into(),
-        client_secret: None,
-        resource: format!("{base}/mcp"),
-        server_url: None,
+        token_endpoint: format!("{}/no-such-token-endpoint", fx.base),
+        ..fx.tokens("old", Some("revoked"))
     };
-    store.save("srv", tokens).await.unwrap();
-    let err = transport(&base, &store).request("tools/list", None).await.unwrap_err();
+    fx.store.save("srv", tokens).await.unwrap();
+    let err = fx.transport().request("tools/list", None).await.unwrap_err();
     assert!(matches!(err, AppError::Auth(_)), "{err}");
     let message = err.to_string();
     assert!(message.contains("sign-in expired"), "{message}");
@@ -341,65 +352,45 @@ async fn a_failed_refresh_asks_the_user_to_sign_in_again() {
 
 #[tokio::test]
 async fn tokens_issued_for_another_url_are_never_sent() {
-    let (base, state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
+    let fx = Fixture::new().await;
     for (resource, server_url) in [
-        (format!("{base}/mcp"), Some("https://other.example.com/mcp".to_string())),
+        (fx.url(), Some("https://other.example.com/mcp".to_string())),
         ("https://other.example.com/mcp".to_string(), None),
     ] {
         let tokens = McpTokens {
-            access_token: "secret".into(),
-            refresh_token: None,
-            expires_at_ms: None,
-            token_endpoint: format!("{base}/auth/token"),
-            client_id: "c".into(),
-            client_secret: None,
             resource,
             server_url,
+            ..fx.tokens("secret", None)
         };
-        store.save("srv", tokens).await.unwrap();
-        let err = transport(&base, &store).request("tools/list", None).await.unwrap_err();
+        fx.store.save("srv", tokens).await.unwrap();
+        let err = fx.transport().request("tools/list", None).await.unwrap_err();
         assert!(matches!(err, AppError::Auth(_)), "{err}");
         assert!(err.to_string().contains("/mcp login srv"), "{err}");
     }
-    assert!(state.lock().unwrap().seen.iter().all(|r| r.path != "/mcp"));
+    assert!(fx.seen().iter().all(|r| r.path != "/mcp"));
 }
 
 #[tokio::test]
 async fn preregistered_clients_skip_dynamic_registration() {
-    let (base, state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
-    let browser = Browser::default();
+    let fx = Fixture::new().await;
     let config = McpOAuthConfig {
         client_id: Some("my-app".into()),
         scopes: vec!["repo".into()],
         redirect_port: Some(0),
         ..Default::default()
     };
-    let url = format!("{base}/mcp");
-    let request = LoginRequest {
-        server: "srv",
-        url: &url,
-        config: Some(&config),
-    };
-    login(request, &store, &browser).await.unwrap();
-    let auth = query(&browser.auth_url.lock().unwrap().clone().unwrap());
+    let auth = fx.login(Some(&config)).await;
     assert_eq!(auth["client_id"], "my-app");
     assert_eq!(auth["scope"], "repo");
-    assert!(!state.lock().unwrap().seen.iter().any(|r| r.path == "/auth/register"));
-    assert!(store.remove("srv").await.unwrap());
-    assert!(!store.is_signed_in("srv"));
-    assert!(!store.remove("srv").await.unwrap());
+    assert!(!fx.seen().iter().any(|r| r.path == "/auth/register"));
+    assert!(fx.store.remove("srv").await.unwrap());
+    assert!(!fx.store.is_signed_in("srv"));
+    assert!(!fx.store.remove("srv").await.unwrap());
 }
 
 #[tokio::test]
 async fn configured_redirect_uri_and_authorization_params_reach_the_provider() {
-    let (base, state) = fake_server().await;
-    let dir = crate::test_support::TestDir::new();
-    let store = McpTokenStore::in_config_dir(&dir);
-    let browser = Browser::default();
+    let fx = Fixture::new().await;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .unwrap()
         .local_addr()
@@ -412,18 +403,11 @@ async fn configured_redirect_uri_and_authorization_params_reach_the_provider() {
         authorization_params: [("access_type".to_string(), "offline".to_string())].into(),
         ..Default::default()
     };
-    let url = format!("{base}/mcp");
-    let request = LoginRequest {
-        server: "srv",
-        url: &url,
-        config: Some(&config),
-    };
-    login(request, &store, &browser).await.unwrap();
+    let auth = fx.login(Some(&config)).await;
 
-    let auth = query(&browser.auth_url.lock().unwrap().clone().unwrap());
     assert_eq!(auth["redirect_uri"], redirect);
     assert_eq!(auth["access_type"], "offline");
-    let seen = state.lock().unwrap().seen.clone();
+    let seen = fx.seen();
     let exchange = seen.iter().find(|r| r.path == "/auth/token").unwrap();
     assert_eq!(form_value(&exchange.body, "redirect_uri"), Some(redirect));
     assert_eq!(exchange.headers["accept"], "application/json");

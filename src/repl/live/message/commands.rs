@@ -181,16 +181,6 @@ pub(crate) fn handle_auth_result(
     }
 }
 
-pub(crate) async fn rebuild_after_auth(ctx: &mut LiveCommandContext<'_, '_>) -> Result<()> {
-    *ctx.engine = ctx
-        .engine
-        .rebuild(ctx.session.config.clone(), ctx.session.auth_store.clone())
-        .await?;
-    ctx.session.refresh_model_catalog();
-    crate::repl::report_mcp_diagnostics(ctx.session, ctx.engine);
-    Ok(())
-}
-
 async fn execute_live_login<B: TerminalBackend>(
     ctx: &mut LiveCommandContext<'_, '_>,
     io: &mut LiveIo<'_, B>,
@@ -208,7 +198,7 @@ async fn execute_live_login<B: TerminalBackend>(
             .await
             .is_ok()
         {
-            rebuild_after_auth(ctx).await?;
+            crate::repl::session_ops::rebuild_after_auth(ctx.session, ctx.engine).await?;
         }
         return Ok(());
     }
@@ -218,7 +208,7 @@ async fn execute_live_login<B: TerminalBackend>(
         })
         .await?;
     handle_auth_result(ctx, res, "Login");
-    rebuild_after_auth(ctx).await
+    crate::repl::session_ops::rebuild_after_auth(ctx.session, ctx.engine).await
 }
 
 fn execute_live_logout<B: TerminalBackend>(
@@ -244,7 +234,7 @@ pub(crate) async fn handle_auth_command<B: TerminalBackend>(
         }
         CommandResult::Logout { provider } => {
             execute_live_logout(ctx, io, provider.as_deref())?;
-            rebuild_after_auth(ctx).await?;
+            crate::repl::session_ops::rebuild_after_auth(ctx.session, ctx.engine).await?;
             Ok(true)
         }
         _ => Ok(false),

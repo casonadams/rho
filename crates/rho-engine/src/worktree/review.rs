@@ -152,9 +152,7 @@ mod tests {
             ("ignored/d.rs", "fn d() {}"),
             (".gitignore", "ignored/\n"),
         ] {
-            let full = root.join(path);
-            std::fs::create_dir_all(full.parent().unwrap()).unwrap();
-            std::fs::write(full, body).unwrap();
+            crate::test_support::write_file(&root.join(path), body);
         }
         let files = CheckoutCorpus { root }.files(Lang::Rust);
         assert_eq!(files, [("a.rs".to_string(), "fn a() {}".to_string())]);

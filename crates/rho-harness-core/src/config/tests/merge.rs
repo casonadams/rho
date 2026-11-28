@@ -15,6 +15,26 @@ fn assert_default_limits(cfg: &Config) {
     assert_eq!(actual, (2000, 50_000, None, 1000, 24, 8192));
 }
 
+fn apply_env(cfg: &mut Config, env: &[(&str, &str)]) -> crate::error::Result<()> {
+    let environment: std::collections::HashMap<&str, &str> = env.iter().copied().collect();
+    merge::apply_env_overrides_with(cfg, |name| environment.get(name).map(|value| (*value).to_string()))
+}
+
+fn config_with_file_default_model(model: &str) -> Config {
+    let mut config = Config::default();
+    merge::merge_file(
+        &mut config,
+        FileConfig {
+            models: crate::config::ModelsConfig {
+                default: Some(model.to_string()),
+                ..Default::default()
+            },
+            ..Default::default()
+        },
+    );
+    config
+}
+
 fn assert_default_features(cfg: &Config) {
     let actual = (
         cfg.model.is_empty() && cfg.provider.is_empty(),
@@ -90,10 +110,10 @@ fn test_precedence_is_defaults_file_environment_then_cli() {
         },
     );
 
-    let environment = std::collections::HashMap::from([("AI_MODEL", "environment-model"), ("AI_MAX_TURNS", "30")]);
-    merge::apply_env_overrides_with(&mut config, |name| {
-        environment.get(name).map(|value| (*value).to_string())
-    })
+    apply_env(
+        &mut config,
+        &[("AI_MODEL", "environment-model"), ("AI_MAX_TURNS", "30")],
+    )
     .unwrap();
 
     let cli = sample_cli("cli-model", Some(40));
@@ -106,20 +126,14 @@ fn test_precedence_is_defaults_file_environment_then_cli() {
 #[test]
 fn test_invalid_environment_values_are_rejected() {
     let mut config = Config::default();
-    let environment = std::collections::HashMap::from([("AI_CONTEXT_LIMIT", "not-a-number")]);
-    let error = merge::apply_env_overrides_with(&mut config, |name| {
-        environment.get(name).map(|value| (*value).to_string())
-    })
-    .unwrap_err()
-    .to_string();
+    let error = apply_env(&mut config, &[("AI_CONTEXT_LIMIT", "not-a-number")])
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("AI_CONTEXT_LIMIT"));
 
-    let environment = std::collections::HashMap::from([("WEB_ALLOW_PRIVATE_NETWORK", "sometimes")]);
-    let error = merge::apply_env_overrides_with(&mut config, |name| {
-        environment.get(name).map(|value| (*value).to_string())
-    })
-    .unwrap_err()
-    .to_string();
+    let error = apply_env(&mut config, &[("WEB_ALLOW_PRIVATE_NETWORK", "sometimes")])
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("WEB_ALLOW_PRIVATE_NETWORK"));
 }
 
@@ -183,17 +197,7 @@ fn smol_and_slow_flags_select_their_configured_model(
 
 #[test]
 fn test_cli_provider_switch_clears_model_when_not_in_models_table() {
-    let mut config = Config::default();
-    merge::merge_file(
-        &mut config,
-        FileConfig {
-            models: crate::config::ModelsConfig {
-                default: Some("claude/claude-sonnet-5".to_string()),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    );
+    let mut config = config_with_file_default_model("claude/claude-sonnet-5");
 
     let cli = cli::Cli::try_parse_from(["rho", "--provider", "groq"]).unwrap();
     merge::apply_cli_overrides(&mut config, Some(&cli));
@@ -204,20 +208,10 @@ fn test_cli_provider_switch_clears_model_when_not_in_models_table() {
 
 #[test]
 fn test_cli_provider_switch_with_explicit_model_flag_overrides_models_table() {
-    let mut config = Config::default();
+    let mut config = config_with_file_default_model("claude/claude-sonnet-5");
     config
         .model_roles
         .insert("gemini".to_string(), "gemini-3.6-flash".to_string());
-    merge::merge_file(
-        &mut config,
-        FileConfig {
-            models: crate::config::ModelsConfig {
-                default: Some("claude/claude-sonnet-5".to_string()),
-                ..Default::default()
-            },
-            ..Default::default()
-        },
-    );
 
     let cli = cli::Cli::try_parse_from(["rho", "--provider", "gemini", "-m", "gemini-custom"]).unwrap();
     merge::apply_cli_overrides(&mut config, Some(&cli));
@@ -367,10 +361,10 @@ fn test_cli_override_model_resolution(args: &[&str], expected_p: &str, expected_
 #[test]
 fn test_env_override_model_resolution() {
     let mut config = Config::default();
-    crate::config::merge::apply_env_overrides_with(&mut config, |name| match name {
-        "RHO_MODEL" => Some("openrouter/meta-llama/llama-3.3-70b-instruct:free".to_string()),
-        _ => None,
-    })
+    apply_env(
+        &mut config,
+        &[("RHO_MODEL", "openrouter/meta-llama/llama-3.3-70b-instruct:free")],
+    )
     .unwrap();
     assert_eq!(config.provider, "openrouter");
     assert_eq!(config.model, "meta-llama/llama-3.3-70b-instruct:free");
@@ -380,11 +374,10 @@ fn test_env_override_model_resolution() {
     );
 
     let mut config = Config::default();
-    crate::config::merge::apply_env_overrides_with(&mut config, |name| match name {
-        "RHO_MODEL" => Some("anthropic/claude-3-7-sonnet".to_string()),
-        "RHO_PROVIDER" => Some("openai".to_string()),
-        _ => None,
-    })
+    apply_env(
+        &mut config,
+        &[("RHO_MODEL", "anthropic/claude-3-7-sonnet"), ("RHO_PROVIDER", "openai")],
+    )
     .unwrap();
     assert_eq!(config.provider, "anthropic");
     assert_eq!(config.model, "claude-3-7-sonnet");
@@ -602,8 +595,7 @@ command = "echo"
 #[test_case(&[("AI_SESSION_RETENTION_DAYS", "7")], Config::default().keep_recent_tokens, Some(7); "retention days")]
 fn token_and_retention_env_overrides_apply(env: &[(&str, &str)], keep_recent: usize, retention: Option<u32>) {
     let mut cfg = Config::default();
-    let environment: std::collections::HashMap<&str, &str> = env.iter().copied().collect();
-    merge::apply_env_overrides_with(&mut cfg, |name| environment.get(name).map(|v| (*v).to_string())).unwrap();
+    apply_env(&mut cfg, env).unwrap();
     assert_eq!(
         (cfg.keep_recent_tokens, cfg.session_retention_days),
         (keep_recent, retention)
@@ -614,10 +606,7 @@ fn token_and_retention_env_overrides_apply(env: &[(&str, &str)], keep_recent: us
 #[test_case(&[("AI_SESSION_RETENTION_DAYS", "soon")]; "non numeric retention")]
 fn token_and_retention_env_overrides_reject(env: &[(&str, &str)]) {
     let mut cfg = Config::default();
-    let environment: std::collections::HashMap<&str, &str> = env.iter().copied().collect();
-    let error = merge::apply_env_overrides_with(&mut cfg, |name| environment.get(name).map(|v| (*v).to_string()))
-        .unwrap_err()
-        .to_string();
+    let error = apply_env(&mut cfg, env).unwrap_err().to_string();
     assert!(error.contains(env[0].0), "{error}");
 }
 

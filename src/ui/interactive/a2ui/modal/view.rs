@@ -152,6 +152,22 @@ mod tests {
         }
     }
 
+    fn components_mut(request: &mut A2uiModalRequest) -> &mut Vec<A2uiComponent> {
+        let A2uiMessage::UpdateComponents(update) = &mut request.messages[1] else {
+            unreachable!()
+        };
+        &mut update.components
+    }
+
+    fn assert_cursor_follows_typed_text_on_first_row(request: A2uiModalRequest) {
+        let mut state = A2uiModalState::from_request(request).unwrap();
+        type_into(&mut state, "hello");
+        let (lines, cursor, _) = state.render(60, 10, &Theme::default(), true);
+        let plain = strip_ansi(&lines[0]);
+        let typed_end = plain.find("hello").expect("typed text visible") + 5;
+        assert_eq!((cursor.row, cursor.column), (0, visible_width(&plain[..typed_end])));
+    }
+
     #[test]
     fn long_text_field_value_keeps_the_typed_tail_visible() {
         let root = A2uiComponent::new(
@@ -180,11 +196,8 @@ mod tests {
                 justify: None,
             },
         );
-        let mut components = text_field_request(root);
-        let A2uiMessage::UpdateComponents(update) = &mut components.messages[1] else {
-            unreachable!()
-        };
-        update.components.push(A2uiComponent::new(
+        let mut request = text_field_request(root);
+        components_mut(&mut request).push(A2uiComponent::new(
             "label",
             A2uiComponentKind::Text {
                 text: BoundString::literal("Name:"),
@@ -192,12 +205,7 @@ mod tests {
                 tone: None,
             },
         ));
-        let mut state = A2uiModalState::from_request(components).unwrap();
-        type_into(&mut state, "hello");
-        let (lines, cursor, _) = state.render(60, 10, &Theme::default(), true);
-        let plain = strip_ansi(&lines[0]);
-        let typed_end = plain.find("hello").expect("typed text visible") + 5;
-        assert_eq!((cursor.row, cursor.column), (0, visible_width(&plain[..typed_end])));
+        assert_cursor_follows_typed_text_on_first_row(request);
     }
 
     #[test]
@@ -210,11 +218,8 @@ mod tests {
                 justify: None,
             },
         );
-        let mut components = text_field_request(root);
-        let A2uiMessage::UpdateComponents(update) = &mut components.messages[1] else {
-            unreachable!()
-        };
-        update.components[1] = A2uiComponent::new(
+        let mut request = text_field_request(root);
+        components_mut(&mut request)[1] = A2uiComponent::new(
             "field",
             A2uiComponentKind::TextField {
                 label: Some(BoundString::literal("Name")),
@@ -224,12 +229,7 @@ mod tests {
                 masked: false,
             },
         );
-        let mut state = A2uiModalState::from_request(components).unwrap();
-        type_into(&mut state, "hello");
-        let (lines, cursor, _) = state.render(60, 10, &Theme::default(), true);
-        let plain = strip_ansi(&lines[0]);
-        let typed_end = plain.find("hello").expect("typed text visible") + 5;
-        assert_eq!((cursor.row, cursor.column), (0, visible_width(&plain[..typed_end])));
+        assert_cursor_follows_typed_text_on_first_row(request);
     }
 
     #[test]

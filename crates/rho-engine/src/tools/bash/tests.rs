@@ -620,15 +620,10 @@ fn test_accumulator_sanitizes_binary_output() {
 async fn test_bash_sets_noninteractive_env_safeguards() {
     let tool = LoggedTool::new();
     let res = tool
-        .execute(BashArgs {
-            command:
-                "echo \"CI=$CI;GIT=$GIT_TERMINAL_PROMPT;PAGER=$PAGER;GIT_PAGER=$GIT_PAGER;CLICOLOR=$CLICOLOR;COLORTERM=$COLORTERM;TERM=$TERM\""
-                    .to_string(),
-            timeout: Some(5),
-            background: None,
-        })
-        .await
-        .unwrap();
+        .run_command(
+            "echo \"CI=$CI;GIT=$GIT_TERMINAL_PROMPT;PAGER=$PAGER;GIT_PAGER=$GIT_PAGER;CLICOLOR=$CLICOLOR;COLORTERM=$COLORTERM;TERM=$TERM\"",
+        )
+        .await;
 
     assert!(!res.is_error);
     assert!(
@@ -641,13 +636,8 @@ async fn test_bash_sets_noninteractive_env_safeguards() {
 async fn test_bash_sanitizes_cargo_environment_variables() {
     let tool = LoggedTool::new();
     let res = tool
-        .execute(BashArgs {
-            command: "echo \"PKG=$CARGO_PKG_NAME;DIR=$CARGO_MANIFEST_DIR;OUT=$OUT_DIR\"".to_string(),
-            timeout: Some(5),
-            background: None,
-        })
-        .await
-        .unwrap();
+        .run_command("echo \"PKG=$CARGO_PKG_NAME;DIR=$CARGO_MANIFEST_DIR;OUT=$OUT_DIR\"")
+        .await;
 
     assert!(!res.is_error);
     assert!(res.content.contains("PKG=;DIR=;OUT="));

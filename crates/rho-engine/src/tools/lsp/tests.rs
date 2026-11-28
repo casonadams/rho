@@ -9,10 +9,7 @@ use test_case::test_case;
 const LIB: &str = "struct Config {\n    fn load() {\n    }\n}\nfn helper() {\n    load();\n}\n";
 
 fn project() -> TestDir {
-    let dir = TestDir::new();
-    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-    std::fs::create_dir(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/lib.rs"), LIB).unwrap();
+    let dir = crate::lsp::test_server::rust_project(LIB);
     std::fs::write(dir.join("src/other.rs"), "fn caller() {\n    helper();\n}\n").unwrap();
     dir
 }

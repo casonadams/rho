@@ -124,9 +124,7 @@ mod tests {
     fn indent_of(configs: &[(&str, &str)], file: &str) -> Indent {
         let dir = TestDir::new();
         for (path, text) in configs {
-            let path = dir.as_ref().join(path);
-            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, text).unwrap();
+            crate::test_support::write_file(&dir.as_ref().join(path), text);
         }
         indent_for(dir.as_ref(), &dir.as_ref().join(file))
     }

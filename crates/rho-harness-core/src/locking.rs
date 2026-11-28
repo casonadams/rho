@@ -59,16 +59,20 @@ mod tests {
         assert!(lock_file_within(&waiter, Duration::ZERO).unwrap());
     }
 
+    fn poisoned_by_panicking_holder<L: Send + Sync + 'static>(guarded: L, hold_and_panic: fn(&L)) -> Arc<L> {
+        let shared = Arc::new(guarded);
+        let holder = Arc::clone(&shared);
+        let joined = std::thread::spawn(move || hold_and_panic(&holder)).join();
+        assert!(joined.is_err());
+        shared
+    }
+
     #[test]
     fn lock_recovers_the_value_after_a_holder_panicked() {
-        let shared = Arc::new(Mutex::new(7));
-        let holder = Arc::clone(&shared);
-        let joined = std::thread::spawn(move || {
-            let _guard = holder.lock().unwrap();
+        let shared = poisoned_by_panicking_holder(Mutex::new(7), |mutex| {
+            let _guard = mutex.lock().unwrap();
             panic!("poison the mutex");
-        })
-        .join();
-        assert!(joined.is_err());
+        });
         assert!(shared.is_poisoned());
         assert_eq!(*lock(&shared), 7);
         let owned = Arc::into_inner(shared).expect("the holder thread released its handle");
@@ -77,14 +81,10 @@ mod tests {
 
     #[test]
     fn read_and_write_recover_the_value_after_a_holder_panicked() {
-        let shared = Arc::new(RwLock::new(7));
-        let holder = Arc::clone(&shared);
-        let joined = std::thread::spawn(move || {
-            let _guard = holder.write().unwrap();
+        let shared = poisoned_by_panicking_holder(RwLock::new(7), |rwlock| {
+            let _guard = rwlock.write().unwrap();
             panic!("poison the rwlock");
-        })
-        .join();
-        assert!(joined.is_err());
+        });
         assert!(shared.is_poisoned());
         assert_eq!(*read(&shared), 7);
         *write(&shared) = 8;

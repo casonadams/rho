@@ -262,10 +262,7 @@ impl TypedTool for UndoTool {
     const NAME: &'static str = "undo";
 
     async fn run(&self, args: UndoArgs) -> Result<ToolResult, AppError> {
-        Ok(match self.undo(clean_path_arg(&args.path)).await {
-            Ok(message) => ToolResult::success(message),
-            Err(message) => ToolResult::error(message),
-        })
+        Ok(ToolResult::from_outcome(self.undo(clean_path_arg(&args.path)).await))
     }
 }
 

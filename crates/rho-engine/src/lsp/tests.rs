@@ -152,12 +152,8 @@ async fn follow_up_waits_are_capped() {
 }
 
 fn watched(launcher: &test_server::FakeLauncher) -> Vec<Value> {
-    let params = launcher.params.lock().unwrap();
-    params
-        .iter()
-        .filter(|(method, _)| method == "workspace/didChangeWatchedFiles")
-        .map(|(_, params)| params["changes"].clone())
-        .collect()
+    let sent = launcher.params_for("workspace/didChangeWatchedFiles");
+    sent.iter().map(|params| params["changes"].clone()).collect()
 }
 
 #[tokio::test(start_paused = true)]

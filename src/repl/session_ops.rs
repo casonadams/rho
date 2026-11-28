@@ -29,6 +29,34 @@ pub(crate) async fn fork(
     Ok(fork_status_message(&session_id, target, &engine.base_dir))
 }
 
+pub(crate) async fn rebuild_after_auth(session: &mut ReplSession, engine: &mut AgentEngine) -> Result<()> {
+    *engine = engine
+        .rebuild(session.config.clone(), session.auth_store.clone())
+        .await?;
+    session.refresh_model_catalog();
+    crate::repl::report_mcp_diagnostics(session, engine);
+    Ok(())
+}
+
+pub(crate) async fn clone(sessions_dir: &Path, engine: &AgentEngine) -> Result<String> {
+    let cloned = engine.session_manager.clone_session(sessions_dir).await?;
+    Ok(format!("Cloned session: {}", cloned.session_id))
+}
+
+pub(crate) async fn switch_branch(
+    engine: &mut AgentEngine,
+    leaf_id: &str,
+    summary: Option<&str>,
+    old_leaf: &str,
+) -> Result<Option<String>> {
+    engine.switch_branch(Some(leaf_id.to_string())).await?;
+    let Some(summary) = summary else {
+        return Ok(None);
+    };
+    let saved = engine.session_manager.append_branch_summary(summary, old_leaf).await;
+    Ok(saved.err().map(|err| format!("branch summary was not saved: {err}")))
+}
+
 pub(crate) struct Resumed {
     pub session_id: String,
     pub workspace: WorkspaceRestore,

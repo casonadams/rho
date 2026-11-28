@@ -73,174 +73,166 @@ fn parse_payloads(payloads: &[&str]) -> Vec<ParsedEvent> {
         .collect()
 }
 
-#[test]
-fn stream_payloads_decode_to_domain_events() {
-    for (name, payloads, expected) in decode_cases() {
-        assert_eq!(parse_payloads(&payloads), expected, "case: {name}");
-    }
-}
-
-fn decode_cases() -> Vec<(&'static str, Vec<&'static str>, Vec<ParsedEvent>)> {
+#[test_case(
+    &[r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#],
+    vec![Ok(ModelStreamEvent::Text("Hi".into()))];
+    "text delta"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm "}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+    ],
     vec![
-        (
-            "text delta",
-            vec![r#"{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}"#],
-            vec![Ok(ModelStreamEvent::Text("Hi".into()))],
-        ),
-        (
-            "thinking block streams reasoning then emits the signed block on stop",
-            vec![
-                r#"{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":"","signature":""}}"#,
-                r#"{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"hmm "}}"#,
-                r#"{"type":"content_block_delta","index":0,"delta":{"type":"signature_delta","signature":"sig"}}"#,
-                r#"{"type":"content_block_stop","index":0}"#,
-            ],
-            vec![
-                Ok(ModelStreamEvent::Reasoning("hmm ".into())),
-                Ok(ModelStreamEvent::ReasoningBlock(Reasoning::new_with_signature(
-                    "hmm ",
-                    Some("sig".into()),
-                ))),
-            ],
-        ),
-        (
-            "redacted thinking block is kept for replay",
-            vec![
-                r#"{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"enc"}}"#,
-                r#"{"type":"content_block_stop","index":0}"#,
-            ],
-            vec![Ok(ModelStreamEvent::ReasoningBlock(Reasoning {
-                id: None,
-                content: vec![ReasoningContent::Redacted { data: "enc".into() }],
-            }))],
-        ),
-        (
-            "tool use input assembled across json deltas",
-            vec![
-                r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Read"}}"#,
-                r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}"#,
-                r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"a.rs\"}"}}"#,
-                r#"{"type":"content_block_stop","index":1}"#,
-            ],
-            vec![
-                input_delta("toolu_1", "read", ""),
-                input_delta("toolu_1", "read", "{\"path\":"),
-                input_delta("toolu_1", "read", "\"a.rs\"}"),
-                Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-                    "toolu_1",
-                    ToolFunction::new("read", serde_json::json!({"path": "a.rs"})),
-                ))),
-            ],
-        ),
-        (
-            "tool use with unparseable input keeps raw text and strips mcp prefix",
-            vec![
-                r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"mcp__rho__custom_tool"}}"#,
-                r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"x\":"}}"#,
-                r#"{"type":"content_block_stop","index":0}"#,
-            ],
-            vec![
-                input_delta("t1", "custom_tool", ""),
-                input_delta("t1", "custom_tool", "{\"x\":"),
-                Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-                    "t1",
-                    ToolFunction::new("custom_tool", serde_json::json!({"raw": "{\"x\":"})),
-                ))),
-            ],
-        ),
-        (
-            "input json for an unknown block index is dropped",
-            vec![
-                r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
-                r#"{"type":"content_block_stop","index":3}"#,
-            ],
-            vec![],
-        ),
-        (
-            "unrecognised block, delta, and event types are ignored",
-            vec![
-                r#"{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"}}"#,
-                r#"{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta"}}"#,
-                r#"{"type":"ping"}"#,
-            ],
-            vec![],
-        ),
-        (
-            "usage accumulates from message start and message delta",
-            vec![
-                r#"{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":3,"cache_creation_input_tokens":2,"output_tokens_details":{"thinking_tokens":4}}}}"#,
-                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"input_tokens":12}}"#,
-                r#"{"type":"message_stop"}"#,
-            ],
-            vec![
-                Ok(ModelStreamEvent::Usage(StructuralUsage {
-                    input_tokens: 12,
-                    output_tokens: 7,
-                    total_tokens: 24,
-                    cached_input_tokens: Some(3),
-                    cache_creation_input_tokens: Some(2),
-                    tool_use_prompt_tokens: None,
-                    reasoning_tokens: Some(4),
-                })),
-                Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
-            ],
-        ),
-        (
-            "message delta without usage keeps start counts",
-            vec![
-                r#"{"type":"message_start","message":{"usage":{"input_tokens":5}}}"#,
-                r#"{"type":"message_delta","delta":{}}"#,
-                r#"{"type":"message_stop"}"#,
-            ],
-            vec![
-                Ok(ModelStreamEvent::Usage(StructuralUsage {
-                    input_tokens: 5,
-                    total_tokens: 5,
-                    ..StructuralUsage::default()
-                })),
-                Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
-            ],
-        ),
-        (
-            "message delta reports thinking tokens",
-            vec![
-                r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"output_tokens_details":{"thinking_tokens":6}}}"#,
-                r#"{"type":"message_stop"}"#,
-            ],
-            vec![
-                Ok(ModelStreamEvent::Usage(StructuralUsage {
-                    output_tokens: 9,
-                    total_tokens: 9,
-                    reasoning_tokens: Some(6),
-                    ..StructuralUsage::default()
-                })),
-                Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
-            ],
-        ),
-        (
-            "message stop without usage reports zero counts",
-            vec![r#"{"type":"message_stop"}"#],
-            vec![
-                Ok(ModelStreamEvent::Usage(StructuralUsage::default())),
-                Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
-            ],
-        ),
-        (
-            "overloaded error events are retryable and keep the provider message",
-            vec![r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#],
-            vec![Err("Provider unavailable: Overloaded".to_string())],
-        ),
-        (
-            "untyped error events stay provider errors",
-            vec![r#"{"type":"error","error":{"message":"bad"}}"#],
-            vec![Err("Provider error: bad".to_string())],
-        ),
-        (
-            "error event without a message uses the default",
-            vec![r#"{"type":"error","error":{"type":"api_error"}}"#],
-            vec![Err("Provider unavailable: Anthropic streaming error".to_string())],
-        ),
-    ]
+        Ok(ModelStreamEvent::Reasoning("hmm ".into())),
+        Ok(ModelStreamEvent::ReasoningBlock(Reasoning::new_with_signature(
+            "hmm ",
+            Some("sig".into()),
+        ))),
+    ];
+    "thinking block streams reasoning then emits the signed block on stop"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"enc"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+    ],
+    vec![Ok(ModelStreamEvent::ReasoningBlock(Reasoning {
+        id: None,
+        content: vec![ReasoningContent::Redacted { data: "enc".into() }],
+    }))];
+    "redacted thinking block is kept for replay"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"toolu_1","name":"Read"}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"{\"path\":"}}"#,
+        r#"{"type":"content_block_delta","index":1,"delta":{"type":"input_json_delta","partial_json":"\"a.rs\"}"}}"#,
+        r#"{"type":"content_block_stop","index":1}"#,
+    ],
+    vec![
+        input_delta("toolu_1", "read", ""),
+        input_delta("toolu_1", "read", "{\"path\":"),
+        input_delta("toolu_1", "read", "\"a.rs\"}"),
+        Ok(ModelStreamEvent::ToolCall(ToolCall::new(
+            "toolu_1",
+            ToolFunction::new("read", serde_json::json!({"path": "a.rs"})),
+        ))),
+    ];
+    "tool use input assembled across json deltas"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t1","name":"mcp__rho__custom_tool"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"x\":"}}"#,
+        r#"{"type":"content_block_stop","index":0}"#,
+    ],
+    vec![
+        input_delta("t1", "custom_tool", ""),
+        input_delta("t1", "custom_tool", "{\"x\":"),
+        Ok(ModelStreamEvent::ToolCall(ToolCall::new(
+            "t1",
+            ToolFunction::new("custom_tool", serde_json::json!({"raw": "{\"x\":"})),
+        ))),
+    ];
+    "tool use with unparseable input keeps raw text and strips mcp prefix"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_delta","index":3,"delta":{"type":"input_json_delta","partial_json":"{}"}}"#,
+        r#"{"type":"content_block_stop","index":3}"#,
+    ],
+    vec![];
+    "input json for an unknown block index is dropped"
+)]
+#[test_case(
+    &[
+        r#"{"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use"}}"#,
+        r#"{"type":"content_block_delta","index":0,"delta":{"type":"citations_delta"}}"#,
+        r#"{"type":"ping"}"#,
+    ],
+    vec![];
+    "unrecognised block, delta, and event types are ignored"
+)]
+#[test_case(
+    &[
+        r#"{"type":"message_start","message":{"usage":{"input_tokens":10,"cache_read_input_tokens":3,"cache_creation_input_tokens":2,"output_tokens_details":{"thinking_tokens":4}}}}"#,
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":7,"input_tokens":12}}"#,
+        r#"{"type":"message_stop"}"#,
+    ],
+    vec![
+        Ok(ModelStreamEvent::Usage(StructuralUsage {
+            input_tokens: 12,
+            output_tokens: 7,
+            total_tokens: 24,
+            cached_input_tokens: Some(3),
+            cache_creation_input_tokens: Some(2),
+            tool_use_prompt_tokens: None,
+            reasoning_tokens: Some(4),
+        })),
+        Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
+    ];
+    "usage accumulates from message start and message delta"
+)]
+#[test_case(
+    &[
+        r#"{"type":"message_start","message":{"usage":{"input_tokens":5}}}"#,
+        r#"{"type":"message_delta","delta":{}}"#,
+        r#"{"type":"message_stop"}"#,
+    ],
+    vec![
+        Ok(ModelStreamEvent::Usage(StructuralUsage {
+            input_tokens: 5,
+            total_tokens: 5,
+            ..StructuralUsage::default()
+        })),
+        Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
+    ];
+    "message delta without usage keeps start counts"
+)]
+#[test_case(
+    &[
+        r#"{"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":9,"output_tokens_details":{"thinking_tokens":6}}}"#,
+        r#"{"type":"message_stop"}"#,
+    ],
+    vec![
+        Ok(ModelStreamEvent::Usage(StructuralUsage {
+            output_tokens: 9,
+            total_tokens: 9,
+            reasoning_tokens: Some(6),
+            ..StructuralUsage::default()
+        })),
+        Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
+    ];
+    "message delta reports thinking tokens"
+)]
+#[test_case(
+    &[r#"{"type":"message_stop"}"#],
+    vec![
+        Ok(ModelStreamEvent::Usage(StructuralUsage::default())),
+        Ok(ModelStreamEvent::Finish(FinishReason::Stop)),
+    ];
+    "message stop without usage reports zero counts"
+)]
+#[test_case(
+    &[r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#],
+    vec![Err("Provider unavailable: Overloaded".to_string())];
+    "overloaded error events are retryable and keep the provider message"
+)]
+#[test_case(
+    &[r#"{"type":"error","error":{"message":"bad"}}"#],
+    vec![Err("Provider error: bad".to_string())];
+    "untyped error events stay provider errors"
+)]
+#[test_case(
+    &[r#"{"type":"error","error":{"type":"api_error"}}"#],
+    vec![Err("Provider unavailable: Anthropic streaming error".to_string())];
+    "error event without a message uses the default"
+)]
+fn stream_payloads_decode_to_domain_events(payloads: &[&str], expected: Vec<ParsedEvent>) {
+    assert_eq!(parse_payloads(payloads), expected);
 }
 
 #[test_case("end_turn", FinishReason::Stop; "end turn")]

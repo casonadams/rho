@@ -46,34 +46,16 @@ fn format_tool_args_summary_bash_multibyte_truncation() {
     assert!(!summary.contains('`'));
 }
 
-#[test]
-fn format_tool_args_summary_fd() {
-    let with_pattern = serde_json::json!({ "pattern": "widget", "path": "src" });
-    assert_eq!(format_tool_args_summary("fd", &with_pattern), "widget src");
-
-    let with_spaced_pattern = serde_json::json!({ "pattern": "my widget", "path": "src" });
-    assert_eq!(format_tool_args_summary("fd", &with_spaced_pattern), "'my widget' src");
-
-    let without_pattern = serde_json::json!({ "path": "src" });
-    assert_eq!(format_tool_args_summary("fd", &without_pattern), ". src");
-
-    let default_root = serde_json::json!({});
-    assert_eq!(format_tool_args_summary("fd", &default_root), ".");
-}
-
-#[test]
-fn format_tool_args_summary_rg() {
-    let simple = serde_json::json!({ "pattern": "foo", "path": "src" });
-    assert_eq!(format_tool_args_summary("rg", &simple), "foo src");
-
-    let root_path = serde_json::json!({ "pattern": "foo", "path": "." });
-    assert_eq!(format_tool_args_summary("rg", &root_path), "foo");
-
-    let spaced = serde_json::json!({ "pattern": "hello world", "path": "src" });
-    assert_eq!(format_tool_args_summary("rg", &spaced), "'hello world' src");
-
-    let regex_chars = serde_json::json!({ "pattern": "fn.*run_turn", "path": "." });
-    assert_eq!(format_tool_args_summary("rg", &regex_chars), "'fn.*run_turn'");
+#[test_case("fd", serde_json::json!({ "pattern": "widget", "path": "src" }), "widget src"; "fd with pattern")]
+#[test_case("fd", serde_json::json!({ "pattern": "my widget", "path": "src" }), "'my widget' src"; "fd spaced pattern")]
+#[test_case("fd", serde_json::json!({ "path": "src" }), ". src"; "fd without pattern")]
+#[test_case("fd", serde_json::json!({}), "."; "fd default root")]
+#[test_case("rg", serde_json::json!({ "pattern": "foo", "path": "src" }), "foo src"; "rg simple")]
+#[test_case("rg", serde_json::json!({ "pattern": "foo", "path": "." }), "foo"; "rg root path")]
+#[test_case("rg", serde_json::json!({ "pattern": "hello world", "path": "src" }), "'hello world' src"; "rg spaced")]
+#[test_case("rg", serde_json::json!({ "pattern": "fn.*run_turn", "path": "." }), "'fn.*run_turn'"; "rg regex chars")]
+fn format_tool_args_summary_search_tools(tool: &str, args: serde_json::Value, expected: &str) {
+    assert_eq!(format_tool_args_summary(tool, &args), expected);
 }
 
 #[test_case("", "''"; "empty")]

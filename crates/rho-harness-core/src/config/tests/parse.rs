@@ -93,6 +93,41 @@ fn parses_permission_config_empty_or_omitted() {
     assert_eq!(file_omitted.permission, None);
 }
 
+type UiFields<'a> = (
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<&'a str>,
+    Option<bool>,
+    Option<bool>,
+    Option<bool>,
+    Option<&'a str>,
+);
+
+fn ui_fields(ui: &crate::config::UiConfig) -> UiFields<'_> {
+    (
+        ui.block_style.as_deref(),
+        ui.user_border.as_deref(),
+        ui.agent_border.as_deref(),
+        ui.tool_border.as_deref(),
+        ui.bash_success_border.as_deref(),
+        ui.bash_error_border.as_deref(),
+        ui.agent_block_output,
+        ui.hide_thinking,
+        ui.tools_expanded,
+        ui.cursor.as_deref(),
+    )
+}
+
+fn merged(toml_str: &str) -> Config {
+    let file: FileConfig = toml::from_str(toml_str).unwrap();
+    let mut config = Config::default();
+    super::super::merge::merge_file(&mut config, file);
+    config
+}
+
 #[test]
 fn parses_ui_config_and_merges() {
     let toml_str = r#"
@@ -109,62 +144,24 @@ tools_expanded = false
 cursor = "hardware"
 "#;
     let file: FileConfig = toml::from_str(toml_str).unwrap();
-    let ui = file.ui.clone().expect("ui config present");
-    assert_eq!(
-        (
-            ui.block_style.as_deref(),
-            ui.user_border.as_deref(),
-            ui.agent_border.as_deref(),
-            ui.tool_border.as_deref(),
-            ui.bash_success_border.as_deref(),
-            ui.bash_error_border.as_deref(),
-            ui.agent_block_output,
-            ui.hide_thinking,
-            ui.tools_expanded,
-            ui.cursor.as_deref(),
-        ),
-        (
-            Some("border"),
-            Some("gray"),
-            Some("blue"),
-            Some("cyan"),
-            Some("green"),
-            Some("red"),
-            Some(true),
-            Some(true),
-            Some(false),
-            Some("hardware"),
-        )
+    let expected = (
+        Some("border"),
+        Some("gray"),
+        Some("blue"),
+        Some("cyan"),
+        Some("green"),
+        Some("red"),
+        Some(true),
+        Some(true),
+        Some(false),
+        Some("hardware"),
     );
+    let ui = file.ui.clone().expect("ui config present");
+    assert_eq!(ui_fields(&ui), expected);
 
     let mut config = Config::default();
     super::super::merge::merge_file(&mut config, file);
-    assert_eq!(
-        (
-            config.ui.block_style.as_deref(),
-            config.ui.user_border.as_deref(),
-            config.ui.agent_border.as_deref(),
-            config.ui.tool_border.as_deref(),
-            config.ui.bash_success_border.as_deref(),
-            config.ui.bash_error_border.as_deref(),
-            config.ui.agent_block_output,
-            config.ui.hide_thinking,
-            config.ui.tools_expanded,
-            config.ui.cursor.as_deref(),
-        ),
-        (
-            Some("border"),
-            Some("gray"),
-            Some("blue"),
-            Some("cyan"),
-            Some("green"),
-            Some("red"),
-            Some(true),
-            Some(true),
-            Some(false),
-            Some("hardware"),
-        )
-    );
+    assert_eq!(ui_fields(&config.ui), expected);
 }
 
 #[test]
@@ -223,9 +220,7 @@ fn parses_tools_web_config(
     fetch_enabled: bool,
     fallback: Option<&[&str]>,
 ) {
-    let file: FileConfig = toml::from_str(toml_str).unwrap();
-    let mut config = Config::default();
-    super::super::merge::merge_file(&mut config, file);
+    let config = merged(toml_str);
     assert_eq!(config.tools.web.search.enabled, search_enabled);
     assert_eq!(config.tools.web.search.default, search_default);
     assert_eq!(config.tools.web.fetch.enabled, fetch_enabled);
@@ -238,22 +233,12 @@ fn parses_tools_web_config(
 #[test_case("[tools.lsp]\nenabled = false\n", false; "disabled")]
 #[test_case("[tools.lsp]\nenabled = true\n", true; "enabled")]
 fn lsp_tool_is_enabled_unless_the_file_turns_it_off(toml_str: &str, expected: bool) {
-    let file: FileConfig = toml::from_str(toml_str).unwrap();
-    let mut config = Config::default();
-    super::super::merge::merge_file(&mut config, file);
-    assert_eq!(config.tools.lsp.enabled, expected);
+    assert_eq!(merged(toml_str).tools.lsp.enabled, expected);
 }
 
 #[test]
 fn parses_mcp_config_enabled_in_file() {
-    let toml_str = r#"
-[mcp]
-enabled = false
-deferThreshold = 25
-"#;
-    let file: FileConfig = toml::from_str(toml_str).unwrap();
-    let mut config = Config::default();
-    super::super::merge::merge_file(&mut config, file);
+    let config = merged("[mcp]\nenabled = false\ndeferThreshold = 25\n");
     assert!(!config.mcp.enabled);
     assert_eq!(config.mcp.defer_threshold, 25);
 }

@@ -53,7 +53,6 @@ pub fn parse_git_status_porcelain(stdout: &str) -> GitStatusCounts {
 }
 
 const GIT_STATUS_TIMEOUT: Duration = Duration::from_secs(3);
-#[cfg(not(test))]
 const GH_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub fn get_git_status_counts(cwd: &Path) -> Option<GitStatusCounts> {
@@ -116,7 +115,6 @@ pub fn parse_github_repo(remote_url: &str) -> Option<String> {
     Some(format!("{owner}/{repo}"))
 }
 
-#[cfg(not(test))]
 fn resolve_github_repo(cwd: &Path, branch: &str) -> Option<String> {
     let mut remote_cmd = std::process::Command::new("git");
     remote_cmd
@@ -136,7 +134,6 @@ fn resolve_github_repo(cwd: &Path, branch: &str) -> Option<String> {
     parse_github_repo(&url)
 }
 
-#[cfg(not(test))]
 fn run_gh_pr_view(cwd: &Path, branch: &str, repo: Option<&str>) -> Option<GitPrInfo> {
     let mut cmd = std::process::Command::new("gh");
     cmd.env("GH_PROMPT_DISABLED", "1")
@@ -160,7 +157,6 @@ fn run_gh_pr_view(cwd: &Path, branch: &str, repo: Option<&str>) -> Option<GitPrI
     parse_gh_pr_json(&String::from_utf8_lossy(&output.stdout))
 }
 
-#[cfg(not(test))]
 fn fetch_git_pr(cwd: &Path, branch: &str) -> Option<GitPrInfo> {
     if let Some(pr) = run_gh_pr_view(cwd, branch, None) {
         return Some(pr);
@@ -176,15 +172,91 @@ pub fn is_default_branch(branch: &str) -> bool {
     matches!(branch, "main" | "master")
 }
 
-#[derive(Default)]
-struct PrCacheEntry {
-    key: Option<(PathBuf, String)>,
-    pr: Option<GitPrInfo>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Announce {
+    EveryRefresh,
+    Changes,
+}
+
+struct CacheEntry<K, V> {
+    key: Option<K>,
+    value: Option<V>,
     fetched_at: Option<Instant>,
     in_flight: bool,
 }
 
-static PR_CACHE: OnceLock<Mutex<PrCacheEntry>> = OnceLock::new();
+impl<K: PartialEq, V: Clone + PartialEq> CacheEntry<K, V> {
+    const fn new() -> Self {
+        Self {
+            key: None,
+            value: None,
+            fetched_at: None,
+            in_flight: false,
+        }
+    }
+
+    fn value_for(&self, key: &K) -> Option<V> {
+        if self.key.as_ref() == Some(key) {
+            self.value.clone()
+        } else {
+            None
+        }
+    }
+
+    fn is_fresh(&self, key: &K, now: Instant, ttl: fn(Option<&V>) -> Duration) -> bool {
+        self.key.as_ref() == Some(key)
+            && self
+                .fetched_at
+                .is_some_and(|t| now.saturating_duration_since(t) < ttl(self.value.as_ref()))
+    }
+
+    fn store_fetched(&mut self, key: &K, value: Option<V>, announce: Announce) -> bool {
+        let matched = self.key.as_ref() == Some(key);
+        let announced = matched && (announce == Announce::EveryRefresh || self.value != value);
+        if matched {
+            self.value = value;
+            self.fetched_at = Some(Instant::now());
+        }
+        self.in_flight = false;
+        announced
+    }
+}
+
+fn cached_refresh<K, V>(
+    cache: &'static Mutex<CacheEntry<K, V>>,
+    key: K,
+    ttl: fn(Option<&V>) -> Duration,
+    fetch: fn(&K) -> Option<V>,
+    announce: Announce,
+) -> Option<V>
+where
+    K: PartialEq + Clone + Send + 'static,
+    V: Clone + PartialEq + Send + 'static,
+{
+    let mut guard = lock(cache);
+    let now = Instant::now();
+    let stale = guard.value_for(&key);
+    if guard.is_fresh(&key, now, ttl) || guard.in_flight {
+        return stale;
+    }
+    guard.key = Some(key.clone());
+    guard.value = stale.clone();
+    guard.fetched_at = Some(now);
+    if cfg!(test) {
+        return stale;
+    }
+    guard.in_flight = true;
+    drop(guard);
+    std::thread::spawn(move || {
+        let value = fetch(&key);
+        if lock(cache).store_fetched(&key, value, announce) {
+            pr_version_sender().send_modify(|v| *v = v.wrapping_add(1));
+        }
+    });
+    stale
+}
+
+static PR_CACHE: Mutex<CacheEntry<(PathBuf, String), GitPrInfo>> = Mutex::new(CacheEntry::new());
 
 static PR_VERSION: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
 
@@ -196,60 +268,21 @@ pub fn subscribe_git_pr() -> tokio::sync::watch::Receiver<u64> {
     pr_version_sender().subscribe()
 }
 
-fn cache_entry_is_fresh(entry: &PrCacheEntry, key: &(PathBuf, String), now: Instant) -> bool {
-    if entry.key.as_ref() != Some(key) {
-        return false;
-    }
-    let ttl = if entry.pr.is_some() { PR_HIT_TTL } else { PR_MISS_TTL };
-    entry.fetched_at.is_some_and(|t| now.saturating_duration_since(t) < ttl)
+fn pr_ttl(pr: Option<&GitPrInfo>) -> Duration {
+    if pr.is_some() { PR_HIT_TTL } else { PR_MISS_TTL }
 }
 
 /// Non-blocking PR lookup cached per `(cwd, branch)`. Spawns a background fetch on miss
 /// (with a 300s TTL on hits and 60s TTL on `None` misses) and notifies `subscribe_git_pr()` when complete.
 pub fn cached_git_pr(cwd: &Path, branch: Option<&str>) -> Option<GitPrInfo> {
     let branch = branch.filter(|b| !b.is_empty() && !is_default_branch(b))?;
-    let key = (cwd.to_path_buf(), branch.to_string());
-    let cache = PR_CACHE.get_or_init(|| Mutex::new(PrCacheEntry::default()));
-    let mut guard = lock(cache);
-    let now = Instant::now();
-    if cache_entry_is_fresh(&guard, &key, now) {
-        return guard.pr.clone();
-    }
-    let stale = if guard.key.as_ref() == Some(&key) {
-        guard.pr.clone()
-    } else {
-        None
-    };
-    if guard.in_flight {
-        return stale;
-    }
-    guard.key = Some(key.clone());
-    guard.pr = stale.clone();
-    guard.fetched_at = Some(now);
-    #[cfg(not(test))]
-    {
-        guard.in_flight = true;
-        drop(guard);
-        let cwd_owned = key.0.clone();
-        let branch_owned = key.1.clone();
-        std::thread::spawn(move || {
-            let pr = fetch_git_pr(&cwd_owned, &branch_owned);
-            let updated = {
-                let mut g = lock(cache);
-                let matched = g.key.as_ref() == Some(&key);
-                if matched {
-                    g.pr = pr;
-                    g.fetched_at = Some(Instant::now());
-                }
-                g.in_flight = false;
-                matched
-            };
-            if updated {
-                pr_version_sender().send_modify(|v| *v = v.wrapping_add(1));
-            }
-        });
-    }
-    stale
+    cached_refresh(
+        &PR_CACHE,
+        (cwd.to_path_buf(), branch.to_string()),
+        pr_ttl,
+        |(cwd, branch)| fetch_git_pr(cwd, branch),
+        Announce::EveryRefresh,
+    )
 }
 
 /// Whether a footer read may start a fresh `git status`; a running turn only reads the last one.
@@ -280,16 +313,7 @@ pub fn cached_footer_git(
 
 const GIT_BRANCH_TTL: Duration = Duration::from_secs(30);
 
-#[derive(Default)]
-struct GitBranchCacheEntry {
-    cwd: Option<PathBuf>,
-    branch: Option<String>,
-    fetched_at: Option<Instant>,
-    in_flight: bool,
-}
-
-static GIT_BRANCH_CACHE: std::sync::LazyLock<Mutex<GitBranchCacheEntry>> =
-    std::sync::LazyLock::new(|| Mutex::new(GitBranchCacheEntry::default()));
+static GIT_BRANCH_CACHE: Mutex<CacheEntry<PathBuf, String>> = Mutex::new(CacheEntry::new());
 
 /// The branch of `cwd` without blocking: read from the repository's `HEAD` when it names one, else
 /// the last answer from `git`, asked again in the background once stale and announced through
@@ -298,118 +322,34 @@ pub fn cached_git_branch(cwd: &Path) -> Option<String> {
     if let Some(branch) = crate::platform::git::branch_from_files(cwd) {
         return Some(branch);
     }
-    let mut guard = lock(&GIT_BRANCH_CACHE);
-    let now = Instant::now();
-    let same_cwd = guard.cwd.as_deref() == Some(cwd);
-    let stale = if same_cwd { guard.branch.clone() } else { None };
-    let fresh = same_cwd
-        && guard
-            .fetched_at
-            .is_some_and(|t| now.saturating_duration_since(t) < GIT_BRANCH_TTL);
-    if fresh || guard.in_flight {
-        return stale;
-    }
-    guard.cwd = Some(cwd.to_path_buf());
-    guard.branch = stale.clone();
-    guard.fetched_at = Some(now);
-    #[cfg(not(test))]
-    {
-        guard.in_flight = true;
-        drop(guard);
-        let cwd_owned = cwd.to_path_buf();
-        std::thread::spawn(move || {
-            let branch = get_git_branch(&cwd_owned);
-            let updated = {
-                let mut g = lock(&GIT_BRANCH_CACHE);
-                let matched = g.cwd.as_deref() == Some(cwd_owned.as_path());
-                let changed = matched && g.branch != branch;
-                if matched {
-                    g.branch = branch;
-                    g.fetched_at = Some(Instant::now());
-                }
-                g.in_flight = false;
-                changed
-            };
-            if updated {
-                pr_version_sender().send_modify(|v| *v = v.wrapping_add(1));
-            }
-        });
-    }
-    stale
+    cached_refresh(
+        &GIT_BRANCH_CACHE,
+        cwd.to_path_buf(),
+        |_| GIT_BRANCH_TTL,
+        |cwd| get_git_branch(cwd),
+        Announce::Changes,
+    )
 }
 
 const GIT_STATUS_TTL: Duration = Duration::from_secs(5);
 
-#[derive(Default)]
-struct GitStatusCacheEntry {
-    cwd: Option<PathBuf>,
-    counts: Option<GitStatusCounts>,
-    fetched_at: Option<Instant>,
-    in_flight: bool,
-}
-
-static GIT_STATUS_CACHE: std::sync::LazyLock<Mutex<GitStatusCacheEntry>> =
-    std::sync::LazyLock::new(|| Mutex::new(GitStatusCacheEntry::default()));
-
-fn git_status_entry_is_fresh(entry: &GitStatusCacheEntry, cwd: &Path, now: Instant) -> bool {
-    entry.cwd.as_deref() == Some(cwd)
-        && entry
-            .fetched_at
-            .is_some_and(|t| now.saturating_duration_since(t) < GIT_STATUS_TTL)
-}
+static GIT_STATUS_CACHE: Mutex<CacheEntry<PathBuf, GitStatusCounts>> = Mutex::new(CacheEntry::new());
 
 /// The git status last read for `cwd`, without starting a new read.
 fn last_git_status_counts(cwd: &Path) -> Option<GitStatusCounts> {
-    let guard = lock(&GIT_STATUS_CACHE);
-    if guard.cwd.as_deref() == Some(cwd) {
-        guard.counts
-    } else {
-        None
-    }
+    lock(&GIT_STATUS_CACHE).value_for(&cwd.to_path_buf())
 }
 
 /// Non-blocking git status lookup cached per `cwd`. Spawns a background fetch on miss/expiry
 /// and notifies `subscribe_git_pr()` when complete.
 pub fn cached_git_status_counts(cwd: &Path) -> Option<GitStatusCounts> {
-    let mut guard = lock(&GIT_STATUS_CACHE);
-    let now = Instant::now();
-    if git_status_entry_is_fresh(&guard, cwd, now) {
-        return guard.counts;
-    }
-    let stale = if guard.cwd.as_deref() == Some(cwd) {
-        guard.counts
-    } else {
-        None
-    };
-    if guard.in_flight {
-        return stale;
-    }
-    guard.cwd = Some(cwd.to_path_buf());
-    guard.counts = stale;
-    guard.fetched_at = Some(now);
-    #[cfg(not(test))]
-    {
-        guard.in_flight = true;
-        drop(guard);
-        let cwd_owned = cwd.to_path_buf();
-        std::thread::spawn(move || {
-            let counts = get_git_status_counts(&cwd_owned);
-            let updated = {
-                let mut g = lock(&GIT_STATUS_CACHE);
-                let matched = g.cwd.as_deref() == Some(cwd_owned.as_path());
-                if matched {
-                    g.counts = counts;
-                    g.fetched_at = Some(Instant::now());
-                }
-                g.in_flight = false;
-                matched
-            };
-            if updated {
-                pr_version_sender().send_modify(|v| *v = v.wrapping_add(1));
-            }
-        });
-    }
-    stale
+    cached_refresh(
+        &GIT_STATUS_CACHE,
+        cwd.to_path_buf(),
+        |_| GIT_STATUS_TTL,
+        |cwd| get_git_status_counts(cwd),
+        Announce::EveryRefresh,
+    )
 }
 
 #[cfg(test)]
@@ -471,10 +411,9 @@ mod tests {
         let cwd = PathBuf::from("/rho-test/pr-refetch");
         let pr = GitPrInfo { number: 7, url: None };
         {
-            let cache = PR_CACHE.get_or_init(|| Mutex::new(PrCacheEntry::default()));
-            *lock(cache) = PrCacheEntry {
+            *lock(&PR_CACHE) = CacheEntry {
                 key: Some((cwd.clone(), "feat/pr".to_string())),
-                pr: Some(pr.clone()),
+                value: Some(pr.clone()),
                 fetched_at: Some(Instant::now() - Duration::from_secs(301)),
                 in_flight: false,
             };
@@ -490,9 +429,9 @@ mod tests {
         assert_eq!(cached_git_branch(&repo), Some("feat/head".to_string()));
 
         let plain = PathBuf::from("/rho-test/no-repo-branch");
-        *lock(&GIT_BRANCH_CACHE) = GitBranchCacheEntry {
-            cwd: Some(plain.clone()),
-            branch: Some("feat/git".to_string()),
+        *lock(&GIT_BRANCH_CACHE) = CacheEntry {
+            key: Some(plain.clone()),
+            value: Some("feat/git".to_string()),
             fetched_at: Some(Instant::now() - GIT_BRANCH_TTL - Duration::from_secs(1)),
             in_flight: false,
         };
@@ -507,18 +446,18 @@ mod tests {
     #[test]
     fn a_cached_status_read_does_not_start_git_status() {
         let cwd = PathBuf::from("/rho-test/status-peek");
-        *lock(&GIT_STATUS_CACHE) = GitStatusCacheEntry::default();
+        *lock(&GIT_STATUS_CACHE) = CacheEntry::new();
         assert_eq!(last_git_status_counts(&cwd), None);
-        assert_eq!(lock(&GIT_STATUS_CACHE).cwd, None, "nothing was fetched");
+        assert_eq!(lock(&GIT_STATUS_CACHE).key, None, "nothing was fetched");
 
         let counts = GitStatusCounts {
             staged: 1,
             unstaged: 2,
             untracked: 3,
         };
-        *lock(&GIT_STATUS_CACHE) = GitStatusCacheEntry {
-            cwd: Some(cwd.clone()),
-            counts: Some(counts),
+        *lock(&GIT_STATUS_CACHE) = CacheEntry {
+            key: Some(cwd.clone()),
+            value: Some(counts),
             fetched_at: Some(Instant::now() - GIT_STATUS_TTL - Duration::from_secs(1)),
             in_flight: false,
         };
@@ -534,31 +473,31 @@ mod tests {
     fn cache_entry_is_fresh_respects_hit_and_miss_ttls() {
         let key = (PathBuf::from("/tmp/repo"), "feat/x".to_string());
         let now = Instant::now();
-        let hit = PrCacheEntry {
+        let hit = CacheEntry {
             key: Some(key.clone()),
-            pr: Some(GitPrInfo { number: 1, url: None }),
+            value: Some(GitPrInfo { number: 1, url: None }),
             fetched_at: Some(now - Duration::from_secs(120)),
             in_flight: false,
         };
-        assert!(cache_entry_is_fresh(&hit, &key, now));
-        let stale_hit = PrCacheEntry {
+        assert!(hit.is_fresh(&key, now, pr_ttl));
+        let stale_hit = CacheEntry {
             fetched_at: Some(now - Duration::from_secs(301)),
             ..hit
         };
-        assert!(!cache_entry_is_fresh(&stale_hit, &key, now));
+        assert!(!stale_hit.is_fresh(&key, now, pr_ttl));
 
-        let miss = PrCacheEntry {
+        let miss = CacheEntry {
             key: Some(key.clone()),
-            pr: None,
+            value: None,
             fetched_at: Some(now - Duration::from_secs(30)),
             in_flight: false,
         };
-        assert!(cache_entry_is_fresh(&miss, &key, now));
-        let stale_miss = PrCacheEntry {
+        assert!(miss.is_fresh(&key, now, pr_ttl));
+        let stale_miss = CacheEntry {
             fetched_at: Some(now - Duration::from_secs(61)),
             ..miss
         };
-        assert!(!cache_entry_is_fresh(&stale_miss, &key, now));
+        assert!(!stale_miss.is_fresh(&key, now, pr_ttl));
     }
 
     #[test]

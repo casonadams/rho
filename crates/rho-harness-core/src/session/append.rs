@@ -19,6 +19,15 @@ pub(crate) struct Planned<T> {
     pub(crate) output: T,
 }
 
+impl<T> Planned<T> {
+    pub(crate) fn one(record: SessionRecord, output: T) -> Self {
+        Self {
+            records: vec![record],
+            output,
+        }
+    }
+}
+
 pub(crate) fn tree_node(sequence: u64, session_id: &str, node: TreeNodeData) -> SessionRecord {
     SessionRecord::TreeNode {
         sequence,

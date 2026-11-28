@@ -1,20 +1,17 @@
 use crate::ui::interactive::layout::{truncate_to_visual_lines, wrap_to_width};
 use test_case::test_case;
 
-#[test]
-fn truncate_to_visual_lines_preserves_short_content() {
-    let text = "line1\nline2\nline3";
+#[test_case("line1\nline2\nline3", &["line1", "line2", "line3"], 0; "short content preserved")]
+#[test_case(
+    "line1\nline2\nline3\nline4\nline5\nline6\nline7",
+    &["line3", "line4", "line5", "line6", "line7"],
+    2;
+    "earlier lines skipped when exceeding the limit"
+)]
+fn truncate_to_visual_lines_keeps_the_last_five(text: &str, visual_lines: &[&str], skipped_count: usize) {
     let res = truncate_to_visual_lines(text, 5, 40);
-    assert_eq!(res.visual_lines, ["line1", "line2", "line3"]);
-    assert_eq!(res.skipped_count, 0);
-}
-
-#[test]
-fn truncate_to_visual_lines_skips_earlier_lines_when_exceeding_limit() {
-    let text = "line1\nline2\nline3\nline4\nline5\nline6\nline7";
-    let res = truncate_to_visual_lines(text, 5, 40);
-    assert_eq!(res.visual_lines, ["line3", "line4", "line5", "line6", "line7"]);
-    assert_eq!(res.skipped_count, 2);
+    assert_eq!(res.visual_lines, visual_lines);
+    assert_eq!(res.skipped_count, skipped_count);
 }
 
 #[test_case("alpha beta gamma delta epsilon", 16, &["alpha beta gamma", "delta epsilon"]; "word boundaries")]

@@ -382,20 +382,14 @@ mod tests {
     use super::*;
     use test_case::test_case;
 
-    #[test]
-    fn ansi_code_block_renders_escaped_sgr_and_resets() {
-        let theme = Theme::default();
-        let line = r"\x1b[32m✓\x1b[0m \e[1mBash\033[0m \x1b[2m3.4s";
-        let rendered = highlight_code_line(line, Some("ansi"), &theme);
-        assert_eq!(rendered, "\x1b[32m✓\x1b[0m \x1b[1mBash\x1b[0m \x1b[2m3.4s\x1b[0m");
-    }
-
-    #[test]
-    fn ansi_code_block_ignores_non_sgr_escape_sequences() {
-        let theme = Theme::default();
-        let line = r"\x1b[2Jclear";
-        let rendered = highlight_code_line(line, Some("ansi"), &theme);
-        assert_eq!(rendered, r"\x1b[2Jclear");
+    #[test_case(
+        r"\x1b[32m✓\x1b[0m \e[1mBash\033[0m \x1b[2m3.4s",
+        "\x1b[32m✓\x1b[0m \x1b[1mBash\x1b[0m \x1b[2m3.4s\x1b[0m";
+        "escaped sgr renders and resets"
+    )]
+    #[test_case(r"\x1b[2Jclear", r"\x1b[2Jclear"; "non sgr escapes stay literal")]
+    fn ansi_code_block_renders_only_escaped_sgr(line: &str, expected: &str) {
+        assert_eq!(highlight_code_line(line, Some("ansi"), &Theme::default()), expected);
     }
 
     #[test_case("ts"; "ts")]

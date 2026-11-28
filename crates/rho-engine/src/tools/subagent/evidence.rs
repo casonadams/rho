@@ -1,5 +1,5 @@
 use super::workspace::WorkspaceChange;
-use rho_harness_core::text::truncate_chars;
+use crate::tools::truncate::truncate_snippet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -41,10 +41,7 @@ pub(crate) struct ToolOutcome {
 
 pub(crate) fn clip(text: &str, max: usize) -> String {
     let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default();
-    match truncate_chars(line, max) {
-        (kept, true) => format!("{kept}..."),
-        (_, false) => line.to_string(),
-    }
+    truncate_snippet(line, max)
 }
 
 impl ToolOutcome {

@@ -155,7 +155,7 @@ fn tool_call_arguments(message: &ChatMessage) -> &serde_json::Value {
 
 #[test]
 fn test_current_turn_bash_output_is_not_pruned() {
-    let output = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let output = numbered_lines(30, |i| format!("line {i}"));
     let output_with_footer = format!(
         "{output}\n\n[Command completed successfully with exit code 0 (30 lines, 300B). Full log: /tmp/log.txt]"
     );
@@ -173,7 +173,7 @@ fn test_current_turn_bash_output_is_not_pruned() {
 
 #[test]
 fn test_prior_turn_successful_verbose_bash_output_is_pruned() {
-    let output = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let output = numbered_lines(30, |i| format!("line {i}"));
     let output_with_footer = format!(
         "{output}\n\n[Command completed successfully with exit code 0 (30 lines, 300B). Full log: /tmp/log.txt]"
     );
@@ -208,7 +208,7 @@ fn pruning_recognises_the_footer_the_bash_tool_writes(exit_code: i32, status: &s
 }
 
 fn assert_footer_prunes_to(footer: &crate::tools::bash::footer::BashFooter, stub: &str) {
-    let output = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let output = numbered_lines(30, |i| format!("line {i}"));
     let summary = "[1 failing test; details from log]\n- math::subtracts\n    assertion failed";
     for body in [output.clone(), format!("{output}\n\n{summary}")] {
         let turn = make_tool_turn("c1", "bash", "cargo test", &format!("{body}\n\n{}", footer.render()));
@@ -216,26 +216,79 @@ fn assert_footer_prunes_to(footer: &crate::tools::bash::footer::BashFooter, stub
     }
 }
 
-#[test]
-fn test_historical_failed_bash_output_is_pruned() {
-    let output = (1..=30).map(|i| format!("error {i}")).collect::<Vec<_>>().join("\n");
-    let output_with_err = format!("{output}\n\nCommand exited with code 1");
-    let text = prune_prior_turn_text(
-        "Please test",
-        make_tool_turn("c1", "bash", "cargo test", &output_with_err),
-        "Tests failed with exit code 1",
-        "Fix the tests",
-    );
-    assert!(text.contains("[bash 'cargo test': exit 1, pruned 32 lines,"));
+fn numbered_lines(count: usize, line: impl Fn(usize) -> String) -> String {
+    (1..=count).map(line).collect::<Vec<_>>().join("\n")
+}
+
+fn failed_cargo_test_output() -> String {
+    let output = numbered_lines(30, |i| format!("error {i}"));
+    format!("{output}\n\nCommand exited with code 1")
+}
+
+#[test_case(
+    "Please test",
+    make_tool_turn("c1", "bash", "cargo test", &failed_cargo_test_output()),
+    "Tests failed with exit code 1",
+    "Fix the tests",
+    "[bash 'cargo test': exit 1, pruned 32 lines,";
+    "historical failed bash"
+)]
+#[test_case(
+    "Read file",
+    make_read_turn("c1", "src/lib.rs", &numbered_lines(40, |i| format!("fn line_{i}() {{}}"))),
+    "Read file done",
+    "Next",
+    "[read 'src/lib.rs': pruned 40 lines,";
+    "verbose read"
+)]
+#[test_case(
+    "Search matches",
+    make_search_turn("c1", "rg", "match_", &numbered_lines(30, |i| format!("crates/lib.rs:{i}:match_{i}"))),
+    "Found 30 matches",
+    "Continue",
+    "[rg 'match_': pruned 30 lines,";
+    "verbose search"
+)]
+#[test_case(
+    "Search rust",
+    make_search_turn("c1", "web_search", "rust tokio", &numbered_lines(25, |i| format!("{i}. Result title and snippet"))),
+    "Search results found",
+    "Next",
+    "[web_search 'rust tokio': pruned 25 lines,";
+    "verbose web search"
+)]
+#[test_case(
+    "Fetch docs",
+    make_fetch_turn("c1", "https://example.com/docs", &numbered_lines(30, |i| format!("<p>paragraph {i}</p>"))),
+    "Docs fetched",
+    "Next",
+    "[web_fetch 'https://example.com/docs': pruned 30 lines,";
+    "verbose web fetch"
+)]
+#[test_case(
+    "List issues",
+    make_mcp_turn("c1", "mcp__github__list_issues", &numbered_lines(40, |i| format!("{{\"record\": {i}}}"))),
+    "Issues listed",
+    "Next",
+    "[mcp__github__list_issues: pruned 40 lines,";
+    "verbose mcp"
+)]
+fn test_prior_turn_verbose_output_is_pruned(
+    request: &str,
+    turn: (ChatMessage, ChatMessage),
+    reply: &str,
+    next: &str,
+    stub: &str,
+) {
+    let text = prune_prior_turn_text(request, turn, reply, next);
+    assert!(text.contains(stub), "{text}");
 }
 
 #[test]
 fn test_recent_failed_bash_output_within_protection_window_is_not_pruned() {
-    let output = (1..=30).map(|i| format!("error {i}")).collect::<Vec<_>>().join("\n");
-    let output_with_err = format!("{output}\n\nCommand exited with code 1");
     let history = prior_turn_history(
         "Please test",
-        make_tool_turn("c1", "bash", "cargo test", &output_with_err),
+        make_tool_turn("c1", "bash", "cargo test", &failed_cargo_test_output()),
         "Tests failed with exit code 1",
         "Fix the tests",
     );
@@ -257,10 +310,7 @@ fn test_recent_failed_bash_output_within_protection_window_is_not_pruned() {
     "log footer with failure summary"
 )]
 fn test_historical_failed_bash_output_with_log_path_pruned(footer: &str) {
-    let err_body = (1..=30)
-        .map(|i| format!("compiler error {i}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let err_body = numbered_lines(30, |i| format!("compiler error {i}"));
     assert_failed_bash_stub(&format!("{err_body}\n\n{footer}"));
 }
 
@@ -315,21 +365,6 @@ fn test_prior_turn_short_bash_and_failed_search_outputs_are_not_pruned(
     assert_eq!(prune_prior_turn_text(request, turn, reply, next), output);
 }
 
-#[test]
-fn test_prior_turn_verbose_read_output_is_pruned() {
-    let output = (1..=40)
-        .map(|i| format!("fn line_{i}() {{}}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = prune_prior_turn_text(
-        "Read file",
-        make_read_turn("c1", "src/lib.rs", &output),
-        "Read file done",
-        "Next",
-    );
-    assert!(text.contains("[read 'src/lib.rs': pruned 40 lines,"));
-}
-
 const SHORT_READ: &str = "fn small() {}\n";
 const FAILED_READ: &str = "File not found: src/missing.rs (in working directory: /tmp)";
 
@@ -341,26 +376,8 @@ fn test_prior_turn_short_and_failed_read_outputs_are_not_pruned(path: &str, outp
 }
 
 #[test]
-fn test_prior_turn_verbose_search_output_is_pruned() {
-    let output = (1..=30)
-        .map(|i| format!("crates/lib.rs:{i}:match_{i}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = prune_prior_turn_text(
-        "Search matches",
-        make_search_turn("c1", "rg", "match_", &output),
-        "Found 30 matches",
-        "Continue",
-    );
-    assert!(text.contains("[rg 'match_': pruned 30 lines,"));
-}
-
-#[test]
 fn test_prior_turn_write_tool_call_is_never_pruned() {
-    let write_body = (1..=30)
-        .map(|i| format!("pub fn generated_func_{i}() {{}}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let write_body = numbered_lines(30, |i| format!("pub fn generated_func_{i}() {{}}"));
     let history = prior_turn_history(
         "Write generated code",
         make_write_turn(
@@ -405,9 +422,9 @@ fn test_prior_turn_short_write_tool_call_is_not_pruned() {
 
 #[test]
 fn test_current_turn_write_and_read_are_not_pruned() {
-    let read_body = (1..=30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let read_body = numbered_lines(30, |i| format!("line {i}"));
     let (read_call, read_res) = make_read_turn("c1", "src/main.rs", &read_body);
-    let write_body = (1..=30).map(|i| format!("code {i}")).collect::<Vec<_>>().join("\n");
+    let write_body = numbered_lines(30, |i| format!("code {i}"));
     let (write_call, write_res) = make_write_turn(
         "c2",
         "src/main.rs",
@@ -436,10 +453,7 @@ fn test_current_turn_write_and_read_are_not_pruned() {
 
 #[test]
 fn test_multi_turn_sequence_prunes_completed_verbose_outputs_and_preserves_failures() {
-    let out_verbose = (1..=25)
-        .map(|i| format!("test {i} passed"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let out_verbose = numbered_lines(25, |i| format!("test {i} passed"));
     let out_verbose_footer = format!(
         "{out_verbose}\n\n[Command completed successfully with exit code 0 (25 lines, 400B). Full log: /tmp/test.log]"
     );
@@ -485,22 +499,16 @@ fn test_multi_turn_sequence_prunes_completed_verbose_outputs_and_preserves_failu
 
 #[test]
 fn test_multi_turn_mixed_tools_sequence_prunes_historical_reads_writes_and_searches() {
-    let read_out = (1..=30)
-        .map(|i| format!("fn f{i}() {{}}"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let read_out = numbered_lines(30, |i| format!("fn f{i}() {{}}"));
     let (read_call, read_res) = make_read_turn("c1", "src/models.rs", &read_out);
 
-    let search_out = (1..=20).map(|i| format!("hit_{i}.rs")).collect::<Vec<_>>().join("\n");
+    let search_out = numbered_lines(20, |i| format!("hit_{i}.rs"));
     let (search_call, search_res) = make_search_turn("c2", "fd", "*.rs", &search_out);
 
-    let write_body = (1..=25)
-        .map(|i| format!("pub struct S{i};"))
-        .collect::<Vec<_>>()
-        .join("\n");
+    let write_body = numbered_lines(25, |i| format!("pub struct S{i};"));
     let (write_call, write_res) = make_write_turn("c3", "src/types.rs", &write_body, "Wrote 25 lines");
 
-    let bash_out = (1..=20).map(|i| format!("pass {i}")).collect::<Vec<_>>().join("\n");
+    let bash_out = numbered_lines(20, |i| format!("pass {i}"));
     let bash_footer = format!(
         "{bash_out}\n\n[Command completed successfully with exit code 0 (20 lines, 200B). Full log: /tmp/test.log]"
     );
@@ -542,38 +550,6 @@ fn test_multi_turn_mixed_tools_sequence_prunes_historical_reads_writes_and_searc
 }
 
 #[test]
-fn test_prior_turn_verbose_web_fetch_and_mcp_outputs_are_pruned() {
-    let fetch_output = (1..=30)
-        .map(|i| format!("<p>paragraph {i}</p>"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let mcp_output = (1..=40)
-        .map(|i| format!("{{\"record\": {i}}}"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let cases = [
-        (
-            "verbose web_fetch",
-            "Fetch docs",
-            make_fetch_turn("c1", "https://example.com/docs", &fetch_output),
-            "Docs fetched",
-            "[web_fetch 'https://example.com/docs': pruned 30 lines,",
-        ),
-        (
-            "verbose mcp",
-            "List issues",
-            make_mcp_turn("c1", "mcp__github__list_issues", &mcp_output),
-            "Issues listed",
-            "[mcp__github__list_issues: pruned 40 lines,",
-        ),
-    ];
-    for (case, request, turn, reply, stub) in cases {
-        let text = prune_prior_turn_text(request, turn, reply, "Next");
-        assert!(text.contains(stub), "{case}: {text}");
-    }
-}
-
-#[test]
 fn test_prior_turn_failed_web_fetch_output_is_not_pruned() {
     let output = "Failed to fetch https://example.com: Connection refused";
     let text = prune_prior_turn_text(
@@ -586,24 +562,9 @@ fn test_prior_turn_failed_web_fetch_output_is_not_pruned() {
 }
 
 #[test]
-fn test_prior_turn_verbose_web_search_output_is_pruned() {
-    let output = (1..=25)
-        .map(|i| format!("{i}. Result title and snippet"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    let text = prune_prior_turn_text(
-        "Search rust",
-        make_search_turn("c1", "web_search", "rust tokio", &output),
-        "Search results found",
-        "Next",
-    );
-    assert!(text.contains("[web_search 'rust tokio': pruned 25 lines,"));
-}
-
-#[test]
 fn test_prior_turn_edit_tool_call_is_never_pruned() {
-    let old_text = (1..=30).map(|i| format!("old line {i}")).collect::<Vec<_>>().join("\n");
-    let new_text = (1..=30).map(|i| format!("new line {i}")).collect::<Vec<_>>().join("\n");
+    let old_text = numbered_lines(30, |i| format!("old line {i}"));
+    let new_text = numbered_lines(30, |i| format!("new line {i}"));
     let history = prior_turn_history(
         "Edit file",
         make_edit_turn(
@@ -1174,7 +1135,7 @@ fn test_reread_in_protected_tail_does_not_rewrite_pruned_prefix() {
 
 #[test]
 fn test_pruned_read_stub_keeps_artifact_path_from_spill_notice() {
-    let body = (1..=40).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    let body = numbered_lines(40, |i| format!("line {i}"));
     let notice = "\n\n[Output truncated. Full content (900 lines, 40.0KB) saved to .rho/artifacts/abc.log. Use 'read' or 'bash' with grep on this file if needed.]";
     let spilled = format!("{body}{notice}");
     let plain = body.clone();

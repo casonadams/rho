@@ -58,6 +58,13 @@ impl ToolResult {
     pub fn error(content: impl Into<String>) -> Self {
         Self::new(content, true)
     }
+
+    pub(crate) fn from_outcome(outcome: Result<impl Into<String>, impl Into<String>>) -> Self {
+        match outcome {
+            Ok(content) => Self::success(content),
+            Err(message) => Self::error(message),
+        }
+    }
 }
 
 #[cfg(test)]

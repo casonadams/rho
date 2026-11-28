@@ -101,6 +101,22 @@ impl TerminalBackend for ModeTrackingTerminal {
     }
 }
 
+pub(super) async fn keyed_session_and_engine(
+    temp: &std::path::Path,
+) -> (crate::repl::ReplSession, crate::engine::AgentEngine) {
+    let config = rho_harness_core::config::Config {
+        config_dir: temp.to_path_buf(),
+        sessions_dir: temp.join("sessions"),
+        ..Default::default()
+    };
+    std::fs::create_dir_all(&config.sessions_dir).unwrap();
+    let mut auth = crate::auth::AuthStore::default();
+    let _ = auth.set_key("anthropic", "test-key");
+    let session = crate::repl::ReplSession::new(config, auth, None);
+    let engine = session.new_engine(None).await.unwrap();
+    (session, engine)
+}
+
 #[test]
 fn live_ui_requires_both_terminal_streams() {
     use super::super::live_ui_supported;

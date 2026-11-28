@@ -555,6 +555,21 @@ mod tests {
         }
     }
 
+    fn mcp_message(id: &str, text: &str) -> String {
+        json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "content": [{ "type": "text", "text": text }]
+            }
+        })
+        .to_string()
+    }
+
+    fn sse_message(msg: &str) -> String {
+        format!("event: message\ndata: {msg}\n\n")
+    }
+
     #[test]
     fn recency_maps_to_iso8601_start_published_date() {
         let now = Utc.with_ymd_and_hms(2026, 11, 24, 15, 30, 0).unwrap();
@@ -650,23 +665,14 @@ mod tests {
 
     #[tokio::test]
     async fn mcp_fallback_parses_json_response() {
-        let payload = json!({
-            "jsonrpc": "2.0",
-            "id": "1",
-            "result": {
-                "content": [{
-                    "type": "text",
-                    "text": json!({
-                        "results": [{
-                            "title": "Exa JSON Result",
-                            "url": "https://example.com/json",
-                            "text": "Structured JSON inside MCP content."
-                        }]
-                    }).to_string()
-                }]
-            }
-        })
-        .to_string();
+        let results_json = json!({
+            "results": [{
+                "title": "Exa JSON Result",
+                "url": "https://example.com/json",
+                "text": "Structured JSON inside MCP content."
+            }]
+        });
+        let payload = mcp_message("1", &results_json.to_string());
 
         let (endpoint, captured_rx) = spawn_mock_http_server("200 OK", "application/json", payload).await;
         let http = HttpClient::new(true).unwrap();
@@ -700,15 +706,7 @@ mod tests {
             "URL: https://example.com/second\n",
             "Text: Summary of second article."
         );
-        let msg = json!({
-            "jsonrpc": "2.0",
-            "id": "1",
-            "result": {
-                "content": [{ "type": "text", "text": text_blocks }]
-            }
-        })
-        .to_string();
-        let sse_body = format!("event: message\ndata: {msg}\n\n");
+        let sse_body = sse_message(&mcp_message("1", text_blocks));
 
         let (endpoint, _) = spawn_mock_http_server("200 OK", "text/event-stream", sse_body).await;
         let http = HttpClient::new(true).unwrap();
@@ -750,39 +748,17 @@ mod tests {
             "Highlights: Key excerpt from highlights.\n",
             "More highlight context."
         );
-        let msg = json!({
-            "jsonrpc": "2.0",
-            "id": "1",
-            "result": {
-                "content": [{ "type": "text", "text": highlights_block }]
-            }
-        })
-        .to_string();
-        let results =
-            parse_mcp_response("text/event-stream", &format!("event: message\ndata: {msg}\n\n"), "1").unwrap();
+        let msg = mcp_message("1", highlights_block);
+        let results = parse_mcp_response("text/event-stream", &sse_message(&msg), "1").unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].title, "Highlighted Article");
         assert!(results[0].abstract_text.contains("Key excerpt from highlights."));
 
-        let empty_msg = json!({
-            "jsonrpc": "2.0",
-            "id": "1",
-            "result": {
-                "content": [{ "type": "text", "text": "No search results found. Please try a different query." }]
-            }
-        })
-        .to_string();
+        let empty_msg = mcp_message("1", "No search results found. Please try a different query.");
         let empty = parse_mcp_response("application/json", &empty_msg, "1").unwrap();
         assert!(empty.is_empty());
 
-        let wrong_id = json!({
-            "jsonrpc": "2.0",
-            "id": "999",
-            "result": {
-                "content": [{ "type": "text", "text": highlights_block }]
-            }
-        })
-        .to_string();
+        let wrong_id = mcp_message("999", highlights_block);
         assert!(parse_mcp_response("application/json", &wrong_id, "1").is_err());
         assert!(parse_mcp_response("text/event-stream", &format!("data: {wrong_id}\n\n"), "1").is_err());
     }

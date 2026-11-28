@@ -1,12 +1,14 @@
 use super::commands::handle_tree_commands;
 use super::types::{BranchSwitchContext, LiveCommandContext, SessionCommandIo};
+use crate::engine::AgentEngine;
 use crate::error::Result;
+use crate::repl::ReplSession;
 use crate::repl::branch_summary::{has_assistant_turn, summarize_abandoned};
 use crate::repl::commands::{CommandResult, ForkTarget};
 use crate::repl::live::modal::branch_summary::open_branch_summary_modal;
 use crate::repl::live::navigation::{refresh_footer, show_resumed_transcript};
 use crate::repl::session_ops;
-use crate::ui::interactive::TerminalBackend;
+use crate::ui::interactive::{TerminalBackend, TerminalController};
 
 pub(crate) async fn handle_fork_session(
     ctx: &mut LiveCommandContext<'_, '_>,
@@ -25,14 +27,8 @@ pub(crate) async fn handle_fork_session(
 }
 
 pub(crate) async fn handle_clone_session(ctx: &mut LiveCommandContext<'_, '_>) -> Result<()> {
-    let cloned = ctx
-        .engine
-        .session_manager
-        .clone_session(&ctx.session.config.sessions_dir)
-        .await?;
-    ctx.session
-        .renderer
-        .print_status(&format!("Cloned session: {}", cloned.session_id));
+    let message = session_ops::clone(&ctx.session.config.sessions_dir, ctx.engine).await?;
+    ctx.session.renderer.print_status(&message);
     Ok(())
 }
 
@@ -41,22 +37,31 @@ pub(crate) async fn handle_resume_session<B: TerminalBackend>(
     session_id: &str,
     io: &mut SessionCommandIo<'_, B>,
 ) -> Result<()> {
-    let resumed = match session_ops::resume(ctx.session, ctx.engine, session_id).await {
+    if resume_into_transcript(ctx.session, ctx.engine, io.controller, session_id).await {
+        refresh_footer(io.controller.state_mut(), ctx.session, ctx.engine);
+    }
+    Ok(())
+}
+
+pub(crate) async fn resume_into_transcript<B: TerminalBackend>(
+    session: &mut ReplSession,
+    engine: &mut AgentEngine,
+    controller: &mut TerminalController<B>,
+    session_id: &str,
+) -> bool {
+    let resumed = match session_ops::resume(session, engine, session_id).await {
         Ok(resumed) => resumed,
         Err(err) => {
-            ctx.session
+            session
                 .renderer
                 .print_status(&session_ops::resume_failed_message(session_id, &err));
-            return Ok(());
+            return false;
         }
     };
-    ctx.session.sync_engine_model(ctx.engine).await;
-    show_resumed_transcript(io.controller, ctx.session, &resumed.tree);
-    refresh_footer(io.controller.state_mut(), ctx.session, ctx.engine);
-    ctx.session
-        .renderer
-        .print_status(&session_ops::resumed_message(&resumed));
-    Ok(())
+    session.sync_engine_model(engine).await;
+    show_resumed_transcript(controller, session, &resumed.tree);
+    session.renderer.print_status(&session_ops::resumed_message(&resumed));
+    true
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -208,16 +213,8 @@ async fn switch_and_hydrate(
     summary: Option<String>,
     old_leaf: &str,
 ) -> Result<()> {
-    ctx.engine.switch_branch(Some(leaf_id.to_string())).await?;
-    if let Some(summary) = summary.as_deref()
-        && let Err(err) = ctx
-            .engine
-            .session_manager
-            .append_branch_summary(summary, old_leaf)
-            .await
-    {
-        ctx.controller
-            .set_system_message(format!("Warning: branch summary was not saved: {err}"));
+    if let Some(warning) = session_ops::switch_branch(ctx.engine, leaf_id, summary.as_deref(), old_leaf).await? {
+        ctx.controller.set_system_message(format!("Warning: {warning}"));
     }
     rebuild_and_hydrate(ctx, leaf_id).await
 }

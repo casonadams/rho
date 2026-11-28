@@ -156,12 +156,18 @@ async fn expired_oauth_token_that_cannot_refresh_is_an_error() {
     assert!(store.get_key("antigravity").await.is_err());
 }
 
+fn auth_file_with(content: &str) -> TestFile {
+    let file = TestFile::new();
+    std::fs::write(file.path(), content).unwrap();
+    file
+}
+
+const BOM_AUTH_FILE: &str = "\u{FEFF}{\"claude\": \"token-claude-123\", \"openrouter\": \"key-openrouter-456\"}";
+
 #[test]
 fn loads_auth_file_with_utf8_bom() {
-    let file = TestFile::new();
+    let file = auth_file_with(BOM_AUTH_FILE);
     let path = file.path();
-    let bom_content = "\u{FEFF}{\"claude\": \"token-claude-123\", \"openrouter\": \"key-openrouter-456\"}";
-    std::fs::write(path, bom_content).unwrap();
 
     let mut store = AuthStore::load(path).unwrap();
     assert_eq!(
@@ -184,22 +190,10 @@ fn loads_auth_file_with_utf8_bom() {
     assert_eq!(reloaded.get_key_sync("openrouter").unwrap(), None);
 }
 
-#[test]
-fn unparseable_non_empty_auth_file_fails_closed() {
-    let file = TestFile::new();
-    let path = file.path();
-    std::fs::write(path, "{ corrupt json ...").unwrap();
-
-    let result = AuthStore::load(path);
-    assert!(result.is_err(), "Loading corrupt auth file must fail closed");
-}
-
 #[tokio::test]
 async fn loads_auth_file_with_utf8_bom_async() {
-    let file = TestFile::new();
+    let file = auth_file_with(BOM_AUTH_FILE);
     let path = file.path();
-    let bom_content = "\u{FEFF}{\"claude\": \"token-claude-123\", \"openrouter\": \"key-openrouter-456\"}";
-    std::fs::write(path, bom_content).unwrap();
 
     let mut store = AuthStore::load_async(path).await.unwrap();
     assert_eq!(
@@ -222,13 +216,18 @@ async fn loads_auth_file_with_utf8_bom_async() {
 }
 
 #[tokio::test]
-async fn unparseable_non_empty_auth_file_fails_closed_async() {
-    let file = TestFile::new();
+async fn unparseable_non_empty_auth_file_fails_closed() {
+    let file = auth_file_with("{ corrupt json ...");
     let path = file.path();
-    std::fs::write(path, "{ corrupt json ...").unwrap();
 
-    let result = AuthStore::load_async(path).await;
-    assert!(result.is_err(), "Loading corrupt auth file must fail closed");
+    assert!(
+        AuthStore::load(path).is_err(),
+        "Loading corrupt auth file must fail closed"
+    );
+    assert!(
+        AuthStore::load_async(path).await.is_err(),
+        "Loading corrupt auth file must fail closed"
+    );
 }
 
 const FAR_FUTURE_MS: i64 = 4_102_444_800_000;

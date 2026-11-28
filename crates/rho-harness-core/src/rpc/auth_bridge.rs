@@ -151,6 +151,7 @@ impl OAuthLoginCallbacks for RpcOAuthCallbacks {
 mod tests {
     use super::*;
     use std::time::Duration;
+    use test_case::test_case;
     use tokio::sync::mpsc;
 
     impl RpcEventSink for mpsc::UnboundedSender<RpcEvent> {
@@ -159,38 +160,42 @@ mod tests {
         }
     }
 
+    fn bridge_with_client() -> (RpcAuthBridge, RpcOAuthCallbacks, mpsc::UnboundedReceiver<RpcEvent>) {
+        let bridge = RpcAuthBridge::new();
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let callbacks = bridge.callbacks("test-prov", Arc::new(event_tx));
+        (bridge, callbacks, event_rx)
+    }
+
+    async fn answer_next_request(
+        bridge: &RpcAuthBridge,
+        event_rx: &mut mpsc::UnboundedReceiver<RpcEvent>,
+        secret_value: Option<&str>,
+        selected_option: Option<&str>,
+    ) -> RpcEvent {
+        let event = event_rx.recv().await.unwrap();
+        let RpcEvent::AuthRequest { interaction_id, .. } = &event else {
+            panic!("expected AuthRequest, got {event:?}");
+        };
+        let response = AuthInputResponse {
+            secret_value: secret_value.map(str::to_string),
+            selected_option: selected_option.map(str::to_string),
+        };
+        assert!(bridge.resolve_input(interaction_id, response));
+        event
+    }
+
     #[tokio::test]
     async fn test_rpc_auth_bridge_prompt_roundtrip() {
-        let bridge = RpcAuthBridge::new();
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let callbacks = bridge.callbacks("test-prov", Arc::new(event_tx));
-
-        let bridge_clone = bridge.clone();
+        let (bridge, callbacks, mut event_rx) = bridge_with_client();
         let prompt_task = tokio::spawn(async move { callbacks.on_prompt("Enter token", true).await });
 
-        let event = event_rx.recv().await.unwrap();
-        let id = match event {
-            RpcEvent::AuthRequest {
-                interaction_id,
-                prompt,
-                is_secret,
-                ..
-            } => {
-                assert_eq!(prompt, Some("Enter token".to_string()));
-                assert_eq!(is_secret, Some(true));
-                interaction_id
-            }
-            other => panic!("expected AuthRequest, got {other:?}"),
+        let event = answer_next_request(&bridge, &mut event_rx, Some("super-secret-token"), None).await;
+        let RpcEvent::AuthRequest { prompt, is_secret, .. } = event else {
+            unreachable!()
         };
-
-        let resolved = bridge_clone.resolve_input(
-            &id,
-            AuthInputResponse {
-                secret_value: Some("super-secret-token".to_string()),
-                selected_option: None,
-            },
-        );
-        assert!(resolved);
+        assert_eq!(prompt, Some("Enter token".to_string()));
+        assert_eq!(is_secret, Some(true));
 
         let result = prompt_task.await.unwrap().unwrap();
         assert_eq!(result, "super-secret-token");
@@ -198,70 +203,48 @@ mod tests {
 
     #[tokio::test]
     async fn test_rpc_auth_bridge_select_roundtrip() {
-        let bridge = RpcAuthBridge::new();
-        let (event_tx, mut event_rx) = mpsc::unbounded_channel();
-        let callbacks = bridge.callbacks("test-prov", Arc::new(event_tx));
-
-        let bridge_clone = bridge.clone();
+        let (bridge, callbacks, mut event_rx) = bridge_with_client();
         let select_task = tokio::spawn(async move {
             callbacks
                 .on_select("Pick option", &[SelectOption::new("opt1", "Option 1")])
                 .await
         });
 
-        let event = event_rx.recv().await.unwrap();
-        let id = match event {
-            RpcEvent::AuthRequest {
-                interaction_id,
-                options,
-                ..
-            } => {
-                assert_eq!(options.unwrap().len(), 1);
-                interaction_id
-            }
-            other => panic!("expected AuthRequest, got {other:?}"),
+        let event = answer_next_request(&bridge, &mut event_rx, None, Some("opt1")).await;
+        let RpcEvent::AuthRequest { options, .. } = event else {
+            unreachable!()
         };
-
-        bridge_clone.resolve_input(
-            &id,
-            AuthInputResponse {
-                secret_value: None,
-                selected_option: Some("opt1".to_string()),
-            },
-        );
+        assert_eq!(options.unwrap().len(), 1);
 
         let result = select_task.await.unwrap().unwrap();
         assert_eq!(result, Some("opt1".to_string()));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn prompt_with_a_dropped_client_fails_and_forgets_the_interaction() {
-        let bridge = RpcAuthBridge::new();
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        drop(event_rx);
-        let callbacks = bridge.callbacks("test-prov", Arc::new(event_tx));
-
-        let result = tokio::time::timeout(Duration::from_secs(1), callbacks.on_prompt("Enter token", true))
-            .await
-            .expect("prompt must not wait for a reply nobody can send");
-
-        assert!(matches!(result, Err(AppError::Auth(_))));
-        assert!(bridge.pending_inputs.lock().unwrap().is_empty());
+    enum Interaction {
+        Prompt,
+        Select,
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn select_with_a_dropped_client_fails_instead_of_hanging() {
-        let bridge = RpcAuthBridge::new();
-        let (event_tx, event_rx) = mpsc::unbounded_channel();
-        drop(event_rx);
-        let callbacks = bridge.callbacks("test-prov", Arc::new(event_tx));
+    async fn interact(callbacks: &RpcOAuthCallbacks, interaction: Interaction) -> Result<()> {
+        match interaction {
+            Interaction::Prompt => callbacks.on_prompt("Enter token", true).await.map(drop),
+            Interaction::Select => callbacks
+                .on_select("Pick option", &[SelectOption::new("opt1", "Option 1")])
+                .await
+                .map(drop),
+        }
+    }
 
-        let result = tokio::time::timeout(
-            Duration::from_secs(1),
-            callbacks.on_select("Pick option", &[SelectOption::new("opt1", "Option 1")]),
-        )
-        .await
-        .expect("selection must not wait for a reply nobody can send");
+    #[test_case(Interaction::Prompt; "prompt")]
+    #[test_case(Interaction::Select; "select")]
+    #[tokio::test(start_paused = true)]
+    async fn interaction_with_a_dropped_client_fails_and_forgets_the_interaction(interaction: Interaction) {
+        let (bridge, callbacks, event_rx) = bridge_with_client();
+        drop(event_rx);
+
+        let result = tokio::time::timeout(Duration::from_secs(1), interact(&callbacks, interaction))
+            .await
+            .expect("interaction must not wait for a reply nobody can send");
 
         assert!(matches!(result, Err(AppError::Auth(_))));
         assert!(bridge.pending_inputs.lock().unwrap().is_empty());

@@ -59,6 +59,18 @@ pub(crate) fn tool_step(
     ]
 }
 
+/// A catalog listing only model `id` of `provider`, with a context window of `tokens`.
+pub(crate) fn catalog_with(provider: &str, id: &str, tokens: usize) -> crate::provider::ModelCatalog {
+    use crate::provider::{DiscoveredModel, ModelCatalog, ProviderModels};
+    let catalog = ModelCatalog::default();
+    let model = DiscoveredModel {
+        context_tokens: Some(tokens),
+        ..DiscoveredModel::new(id, id, "")
+    };
+    catalog.set(provider, ProviderModels::Ready(vec![model]));
+    catalog
+}
+
 pub(crate) fn temp_dir(label: &str) -> TestDir {
     TestDir::with_prefix(&format!("rho-{label}-"))
 }
@@ -82,6 +94,66 @@ pub(crate) fn oauth_login(
         account_id: account_id.map(str::to_string),
         account_email: email.map(str::to_string),
     }
+}
+
+pub(crate) async fn assert_refresh_keeps_account(
+    body: &str,
+    old_refresh: &str,
+    expected_access: &str,
+    expected_refresh: &str,
+    exchange: impl AsyncFn(
+        &str,
+        String,
+        crate::auth::oauth::OAuthAccount,
+    ) -> rho_harness_core::error::Result<rho_harness_core::auth::StoredCredential>,
+) {
+    let token_url = serve_http(vec![("200 OK", body.to_string())]).await;
+    let account = crate::auth::oauth::OAuthAccount {
+        id: Some("acct-1".to_string()),
+        email: Some("dev@example.com".to_string()),
+    };
+    let credential = exchange(&token_url, old_refresh.to_string(), account).await.unwrap();
+    let rho_harness_core::auth::StoredCredential::OAuth {
+        access_token,
+        refresh_token,
+        account_id,
+        account_email,
+        ..
+    } = credential
+    else {
+        panic!("expected OAuth credential");
+    };
+    let actual = (
+        access_token.as_str(),
+        refresh_token.as_deref(),
+        account_id.as_deref(),
+        account_email.as_deref(),
+    );
+    let expected = (
+        expected_access,
+        Some(expected_refresh),
+        Some("acct-1"),
+        Some("dev@example.com"),
+    );
+    assert_eq!(actual, expected);
+}
+
+pub(crate) fn solid_image(format: image::ImageFormat, width: u32, height: u32) -> Vec<u8> {
+    let img = image::RgbaImage::from_fn(width, height, |_, _| image::Rgba([180, 60, 30, 255]));
+    let mut buf = std::io::Cursor::new(Vec::new());
+    img.write_to(&mut buf, format).unwrap();
+    buf.into_inner()
+}
+
+pub(crate) fn assert_debug_redacts(value: &impl std::fmt::Debug, secret: &str, shown: &str) {
+    let debug = format!("{value:?}");
+    assert!(!debug.contains(secret), "{debug}");
+    assert!(debug.contains(shown), "{debug}");
+}
+
+pub(crate) fn schema_property_order<T: schemars::JsonSchema>() -> Vec<String> {
+    let schema = crate::tools::types::generated_schema::<T>();
+    schema["properties"].as_object().unwrap().keys().cloned().collect()
 }
 
 pub(crate) fn write_file(path: &std::path::Path, contents: &str) {
@@ -213,6 +285,33 @@ impl crate::auth::token::TokenProvider for ScriptedTokenProvider {
     }
 }
 
+pub(crate) const UNAUTHORIZED_RESPONSE: &str =
+    "HTTP/1.1 401 Unauthorized\r\nContent-Length: 12\r\nConnection: close\r\n\r\nUnauthorized";
+
+type SharedTokenProvider = std::sync::Arc<dyn crate::auth::token::TokenProvider>;
+
+pub(crate) async fn assert_refreshes_once_after_401(
+    retry_response: &str,
+    expected_status: Option<u16>,
+    open: impl AsyncFn(String, SharedTokenProvider) -> crate::provider::error::HttpResult,
+) {
+    let url = serve_raw_http(vec![UNAUTHORIZED_RESPONSE.to_string(), retry_response.to_string()]).await;
+    let provider = ScriptedTokenProvider::new(Ok("stale-token"), Ok("refreshed-token"));
+    let refresh_count = provider.refresh_count.clone();
+    let result = open(url, provider).await;
+    assert_eq!(result.err().map(|err| err.status_code()), expected_status.map(Some));
+    assert_eq!(refresh_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+}
+
+pub(crate) async fn failure_after_401_with_failed_refresh(
+    refresh_error: &str,
+    open: impl AsyncFn(String, SharedTokenProvider) -> crate::provider::error::HttpResult,
+) -> crate::provider::error::HttpFailure {
+    let url = serve_raw_http(vec![UNAUTHORIZED_RESPONSE.to_string(); 2]).await;
+    let provider = ScriptedTokenProvider::new(Ok("stale-token"), Err(refresh_error));
+    open(url, provider).await.unwrap_err()
+}
+
 pub(crate) fn sample_search_tree() -> TestDir {
     let dir = TestDir::new();
     let root: &std::path::Path = &dir;
@@ -227,10 +326,26 @@ pub(crate) fn sample_search_tree() -> TestDir {
     dir
 }
 
-pub(crate) fn outside_workspace_file(name: &str, contents: &str) -> TestDir {
-    let dir = TestDir::new();
-    write_file(&dir.join(name), contents);
-    dir
+pub(crate) async fn search_outside_workspace(
+    contents: &str,
+    search: impl AsyncFn(String) -> crate::tools::types::ToolResult,
+) -> crate::tools::types::ToolResult {
+    let outside = TestDir::new();
+    write_file(&outside.join("external.txt"), contents);
+    let result = search(outside.to_str().unwrap().to_string()).await;
+    assert!(!result.is_error, "{}", result.content);
+    result
+}
+
+pub(crate) async fn assert_hidden_respects_gitignore(
+    search_hidden: impl AsyncFn(&str) -> crate::tools::types::ToolResult,
+    ignored_pattern: &str,
+    miss: &str,
+    dotfile_pattern: &str,
+    dotfile_hit: &str,
+) {
+    assert_eq!(search_hidden(ignored_pattern).await.content, miss);
+    assert_eq!(search_hidden(dotfile_pattern).await.content, dotfile_hit);
 }
 
 pub(crate) fn assert_invalid_pattern(result: &crate::tools::types::ToolResult, pattern: &str) {

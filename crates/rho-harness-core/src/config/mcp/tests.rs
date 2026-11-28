@@ -240,13 +240,10 @@ fn test_write_mcp_server_replaces_permissive_file_with_private_mode() {
 fn project_with_mcp_files(files: &[(&str, &str)]) -> TestDir {
     let dir = crate::test_support::temp_dir();
     for (relative, server) in files {
-        let path = dir.join(relative);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            path,
-            format!(r#"{{"mcpServers": {{"{server}": {{"command": "echo"}}}}}}"#),
-        )
-        .unwrap();
+        crate::test_support::write_file(
+            &dir.join(relative),
+            &format!(r#"{{"mcpServers": {{"{server}": {{"command": "echo"}}}}}}"#),
+        );
     }
     dir
 }

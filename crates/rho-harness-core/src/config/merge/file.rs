@@ -75,9 +75,7 @@ fn merge_token_limits(config: &mut Config, file: &FileConfig) {
     if let Some(max_output_tokens) = file.max_output_tokens {
         config.max_output_tokens = Some(max_output_tokens);
     }
-    if let Some(max_turns) = file.max_turns {
-        config.max_turns = max_turns;
-    }
+    merge_copied_fields!(config, file, max_turns);
     if let Some(c) = file.context_limit {
         config.context_limit = Some(c);
     }
@@ -137,9 +135,7 @@ fn merge_providers(config: &mut Config, file: &FileConfig) {
 }
 
 fn merge_private_network(config: &mut Config, file: &FileConfig) {
-    if let Some(p) = file.allow_private_network {
-        config.allow_private_network = p;
-    }
+    merge_copied_fields!(config, file, allow_private_network);
 }
 
 fn merge_ui_settings(config: &mut Config, file: &FileConfig) {
@@ -149,9 +145,7 @@ fn merge_ui_settings(config: &mut Config, file: &FileConfig) {
 }
 
 fn merge_web_search_settings(config: &mut Config, search: &WebSearchConfigFile) {
-    if let Some(enabled) = search.enabled {
-        config.tools.web.search.enabled = enabled;
-    }
+    merge_copied_fields!(config.tools.web.search, search, enabled);
     if let Some(ref default) = search.default {
         config.tools.web.search.default = default.clone();
     }
@@ -161,9 +155,7 @@ fn merge_web_search_settings(config: &mut Config, search: &WebSearchConfigFile) 
 }
 
 fn merge_web_fetch_settings(config: &mut Config, fetch: &WebFetchConfigFile) {
-    if let Some(enabled) = fetch.enabled {
-        config.tools.web.fetch.enabled = enabled;
-    }
+    merge_copied_fields!(config.tools.web.fetch, fetch, enabled);
 }
 
 fn merge_tools_settings(config: &mut Config, file: &FileConfig) {
@@ -171,12 +163,7 @@ fn merge_tools_settings(config: &mut Config, file: &FileConfig) {
         config.tools.lsp.enabled = enabled;
     }
     if let Some(bash) = file.tools.as_ref().and_then(|t| t.bash.as_ref()) {
-        if let Some(direnv) = bash.direnv {
-            config.tools.bash.direnv = direnv;
-        }
-        if let Some(timeout_ms) = bash.direnv_timeout_ms {
-            config.tools.bash.direnv_timeout_ms = timeout_ms;
-        }
+        merge_copied_fields!(config.tools.bash, bash, direnv, direnv_timeout_ms);
     }
     let Some(web) = file.tools.as_ref().and_then(|t| t.web.as_ref()) else {
         return;
@@ -203,15 +190,7 @@ fn merge_subagent_settings(config: &mut Config, file: &FileConfig) {
 
 fn merge_mcp_settings(config: &mut Config, file: &FileConfig) {
     if let Some(ref mcp) = file.mcp {
-        if let Some(enabled) = mcp.enabled {
-            config.mcp.enabled = enabled;
-        }
-        if let Some(threshold) = mcp.defer_threshold {
-            config.mcp.defer_threshold = threshold;
-        }
-        if let Some(timeout) = mcp.startup_timeout_ms {
-            config.mcp.startup_timeout_ms = timeout;
-        }
+        merge_copied_fields!(config.mcp, mcp, enabled, defer_threshold, startup_timeout_ms);
         config.mcp.servers.extend(mcp.servers.clone());
     }
 }
@@ -221,23 +200,13 @@ fn merge_worktree_settings(config: &mut Config, file: &FileConfig) {
         if let Some(base) = &wt.base {
             config.worktree.base = Some(base.clone());
         }
-        if let Some(clean_source) = wt.clean_source {
-            config.worktree.clean_source = clean_source;
-        }
+        merge_copied_fields!(config.worktree, wt, clean_source);
     }
 }
 
 fn merge_recap_settings(config: &mut Config, file: &FileConfig) {
     if let Some(recap) = &file.recap {
-        if let Some(enabled) = recap.enabled {
-            config.recap.enabled = enabled;
-        }
-        if let Some(idle_seconds) = recap.idle_seconds {
-            config.recap.idle_seconds = idle_seconds;
-        }
-        if let Some(on_resume) = recap.on_resume {
-            config.recap.on_resume = on_resume;
-        }
+        merge_copied_fields!(config.recap, recap, enabled, idle_seconds, on_resume);
     }
 }
 

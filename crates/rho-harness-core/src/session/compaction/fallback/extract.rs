@@ -5,6 +5,7 @@ use crate::text::truncate_chars;
 use serde_json::Value;
 
 use super::SummaryState;
+use crate::session::compaction::files::{extract_path, is_write_or_edit_tool, normalize_path, tool_call_arg};
 
 fn process_user_text_facts(text_str: &str, state: &mut SummaryState) {
     if state.goal.is_empty() {
@@ -49,8 +50,8 @@ fn record_tool_done_item(item: String, seen_done: &mut HashSet<String>, state: &
 
 fn process_tool_call_facts(call: &ToolCall, seen_done: &mut HashSet<String>, state: &mut SummaryState) {
     let name = call.function.name.as_str();
-    if is_file_mod_tool(name) {
-        if let Some(path) = extract_path(&call.function.arguments) {
+    if is_write_or_edit_tool(name) {
+        if let Some(path) = extract_path(&call.function.arguments).map(|p| normalize_path(&p)) {
             record_tool_done_item(format!("Modified `{path}`"), seen_done, state);
         }
     } else if is_bash_tool(name)
@@ -85,10 +86,6 @@ pub fn extract_message_facts(messages: &[ChatMessage], state: &mut SummaryState)
             ChatMessage::System { content } => scan_text_lines(content, state),
         }
     }
-}
-
-fn is_file_mod_tool(name: &str) -> bool {
-    name == "write" || name == "edit" || name.ends_with(":write") || name.ends_with(":edit")
 }
 
 fn is_bash_tool(name: &str) -> bool {
@@ -159,36 +156,8 @@ fn is_error_text(text: &str) -> bool {
         .any(|m| lower.contains(m))
 }
 
-fn extract_path(args: &Value) -> Option<String> {
-    if let Some(obj) = args.as_object() {
-        crate::args::target_path(args)
-            .or_else(|| obj.get("file").and_then(|v| v.as_str()))
-            .map(|p| p.trim().strip_prefix("./").unwrap_or(p.trim()).to_string())
-    } else if let Some(s) = args.as_str() {
-        if let Ok(val) = serde_json::from_str::<Value>(s) {
-            extract_path(&val)
-        } else {
-            None
-        }
-    } else {
-        None
-    }
-}
-
 fn extract_command(args: &Value) -> Option<String> {
-    if let Some(obj) = args.as_object() {
-        obj.get("command")
-            .and_then(|v| v.as_str())
-            .map(|c| c.trim().to_string())
-    } else if let Some(s) = args.as_str() {
-        if let Ok(val) = serde_json::from_str::<Value>(s) {
-            extract_command(&val)
-        } else {
-            None
-        }
-    } else {
-        None
-    }
+    tool_call_arg(args, |args| args.get("command")?.as_str()).map(|c| c.trim().to_string())
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {

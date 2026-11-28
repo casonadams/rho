@@ -1,6 +1,6 @@
 use super::rename::{Planned, confine};
 use super::*;
-use crate::lsp::test_server::{FakeOptions, fake_manager};
+use crate::lsp::test_server::{FakeOptions, fake_manager, rust_project};
 use crate::test_support::TestDir;
 use crate::tools::undo::UndoTool;
 use rho_harness_core::args::UndoArgs;
@@ -8,10 +8,7 @@ use std::collections::BTreeMap;
 use test_case::test_case;
 
 fn project() -> TestDir {
-    let dir = TestDir::new();
-    std::fs::write(dir.join("Cargo.toml"), "").unwrap();
-    std::fs::create_dir(dir.join("src")).unwrap();
-    std::fs::write(dir.join("src/lib.rs"), "fn helper() {}\n").unwrap();
+    let dir = rust_project("fn helper() {}\n");
     std::fs::write(dir.join("src/other.rs"), "fn caller() {\n    helper();\n}\n").unwrap();
     dir
 }

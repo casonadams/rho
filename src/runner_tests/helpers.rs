@@ -4,7 +4,7 @@ use crate::engine::runner::TurnRequest;
 use crate::session::SessionManager;
 use crate::ui::TerminalRenderer;
 use crate::ui::interactive::UiEvent;
-use rho_engine::provider::adapter::{MockAdapter, ModelAdapter};
+use rho_engine::provider::adapter::{MockAdapter, ModelAdapter, ModelStreamEvent};
 use rho_harness_core::presentation::presenter::Presenter;
 use rho_test_support::TestDir;
 use std::ops::Deref;
@@ -24,6 +24,34 @@ impl TestEngine {
     pub fn into_dir(self) -> TestDir {
         self.dir.expect("test_engine owns a scratch directory")
     }
+
+    pub async fn run(&self, prompt: &str) -> crate::engine::runner::TurnOutput {
+        self.engine
+            .run_turn(request(prompt), presenter(&TerminalRenderer::default()))
+            .await
+            .unwrap()
+    }
+}
+
+pub fn scripted_model(
+    turns: impl IntoIterator<Item = Vec<Result<ModelStreamEvent, rho_harness_core::error::AppError>>>,
+) -> Arc<MockAdapter> {
+    let model = Arc::new(MockAdapter::default());
+    for turn in turns {
+        model.add_turn(turn);
+    }
+    model
+}
+
+pub fn read_call(id: &str, args: serde_json::Value) -> Result<ModelStreamEvent, rho_harness_core::error::AppError> {
+    Ok(ModelStreamEvent::ToolCall(rho_harness_core::model::ToolCall::new(
+        id,
+        rho_harness_core::model::ToolFunction::new("read", args),
+    )))
+}
+
+pub fn text(content: &str) -> Result<ModelStreamEvent, rho_harness_core::error::AppError> {
+    Ok(ModelStreamEvent::Text(content.to_string()))
 }
 
 impl Deref for TestEngine {

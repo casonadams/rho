@@ -29,29 +29,12 @@ fn parse_universal_action(action: &RuleAction) -> Option<PermissionState> {
 
 fn collect_surface_rules(surface: &str, action: RuleAction, rules: &mut Vec<PolicyRule>) {
     match action {
-        RuleAction::State(state) => {
-            rules.push(PolicyRule {
-                surface: surface.to_string(),
-                pattern: "*".to_string(),
-                state,
-                reason: None,
-                synthetic: false,
-            });
-        }
-        RuleAction::StateObject { action, reason } => {
-            rules.push(PolicyRule {
-                surface: surface.to_string(),
-                pattern: "*".to_string(),
-                state: action,
-                reason,
-                synthetic: false,
-            });
-        }
         RuleAction::SurfaceMap(patterns) => {
             for (pattern, pat_action) in patterns {
                 push_pattern_rule(surface, &pattern, pat_action, rules);
             }
         }
+        whole_surface => push_pattern_rule(surface, "*", whole_surface, rules),
     }
 }
 

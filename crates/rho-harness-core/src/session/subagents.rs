@@ -92,10 +92,7 @@ impl SessionManager {
                 transcript,
                 replaces_transcript: replaces,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }

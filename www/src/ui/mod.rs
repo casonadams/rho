@@ -162,25 +162,13 @@ fn nav_links(nav: Nav) -> impl IntoElement {
         .into_iter()
         .filter(|section| *section != NavSection::Home)
         .map(move |section| {
-            let current = move || nav.route.get().section() == Some(section);
-            nav.link(section.route())
-                .current(current)
-                .px_3()
-                .py_2()
-                .rounded_md()
-                .hover(|s| s.bg(move || theme().muted))
-                .child(
-                    text(section.label())
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || {
-                            if current() {
-                                theme().primary
-                            } else {
-                                theme().muted_foreground
-                            }
-                        }),
-                )
+            section_link(nav, section, text(section.label()).text_sm(), || {
+                theme().muted_foreground
+            })
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .hover(|s| s.bg(move || theme().muted))
         });
     view()
         .web_element(WebElement::Nav)
@@ -202,6 +190,20 @@ fn nav_links(nav: Nav) -> impl IntoElement {
                         .text_color(move || theme().muted_foreground),
                 ),
         )
+}
+
+fn section_link(
+    nav: Nav,
+    section: NavSection,
+    label: Text,
+    idle: impl Fn() -> AdaptiveColor + Copy + 'static,
+) -> nsh_base::LinkElement {
+    let current = move || nav.route.get().section() == Some(section);
+    nav.link(section.route()).current(current).child(
+        label
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || if current() { theme().primary } else { idle() }),
+    )
 }
 
 fn icon_button(
@@ -259,18 +261,10 @@ fn menu_button(nav: Nav) -> impl IntoElement {
 
 fn menu(nav: Nav) -> impl IntoElement {
     let entries = NavSection::ALL.into_iter().map(move |section| {
-        let current = move || nav.route.get().section() == Some(section);
-        nav.link(section.route())
-            .current(current)
+        section_link(nav, section, text(section.label()).text_base(), || theme().foreground)
             .px(style::gutter)
             .py_3()
             .hover(|s| s.bg(move || theme().muted))
-            .child(
-                text(section.label())
-                    .text_base()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || if current() { theme().primary } else { theme().foreground }),
-            )
     });
     view()
         .web_element(WebElement::Nav)

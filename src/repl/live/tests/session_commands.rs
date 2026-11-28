@@ -1,12 +1,23 @@
-use super::modal_action::setup_modal_action_harness;
 use crate::repl::commands::CommandResult;
 use crate::repl::live::message::handle_session_diagnostics;
 use crate::repl::live::message::types::{LiveCommandContext, SessionCommandIo};
+use test_case::test_case;
 
+#[test_case(
+    CommandResult::Rewind { turn: 999 },
+    "Rewound context to Turn 999 (0 messages retained)";
+    "rewind reports the turn and retained count"
+)]
+#[test_case(
+    CommandResult::NameSession { name: "daily".to_string() },
+    "Session name: \"daily\"";
+    "name session reports the quoted name"
+)]
 #[tokio::test]
-async fn rewind_reports_the_turn_and_retained_count_in_live_mode() {
+async fn session_commands_report_their_outcome_in_live_mode(result: CommandResult, expected: &str) {
     let temp = rho_test_support::TestDir::new();
-    let (mut controller, _batch, mut session, mut engine, _input) = setup_modal_action_harness(&temp).await;
+    let (mut session, mut engine) = super::common::keyed_session_and_engine(&temp).await;
+    let mut controller = crate::repl::test_controller();
     let (renderer, mut events) = crate::repl::collecting_renderer();
     session.renderer = renderer;
     let mut ctx = LiveCommandContext {
@@ -17,43 +28,17 @@ async fn rewind_reports_the_turn_and_retained_count_in_live_mode() {
         controller: &mut controller,
     };
 
-    let handled = handle_session_diagnostics(&mut ctx, &mut io, &CommandResult::Rewind { turn: 999 }).await;
+    let handled = handle_session_diagnostics(&mut ctx, &mut io, &result).await;
 
     assert!(handled.unwrap());
-    assert!(crate::repl::collected_output(&mut events).contains("Rewound context to Turn 999 (0 messages retained)"));
-}
-
-#[tokio::test]
-async fn name_session_reports_the_quoted_name_in_live_mode() {
-    let temp = rho_test_support::TestDir::new();
-    let (mut controller, _batch, mut session, mut engine, _input) = setup_modal_action_harness(&temp).await;
-    let (renderer, mut events) = crate::repl::collecting_renderer();
-    session.renderer = renderer;
-    let mut ctx = LiveCommandContext {
-        session: &mut session,
-        engine: &mut engine,
-    };
-    let mut io = SessionCommandIo {
-        controller: &mut controller,
-    };
-
-    let handled = handle_session_diagnostics(
-        &mut ctx,
-        &mut io,
-        &CommandResult::NameSession {
-            name: "daily".to_string(),
-        },
-    )
-    .await;
-
-    assert!(handled.unwrap());
-    assert!(crate::repl::collected_output(&mut events).contains("Session name: \"daily\""));
+    assert!(crate::repl::collected_output(&mut events).contains(expected));
 }
 
 #[tokio::test]
 async fn session_diagnostics_open_name_and_rewind_commands() {
     let temp = rho_test_support::TestDir::new();
-    let (mut controller, _batch, mut session, mut engine, _input) = setup_modal_action_harness(&temp).await;
+    let (mut session, mut engine) = super::common::keyed_session_and_engine(&temp).await;
+    let mut controller = crate::repl::test_controller();
     let mut ctx = LiveCommandContext {
         session: &mut session,
         engine: &mut engine,
@@ -70,22 +55,14 @@ async fn session_diagnostics_open_name_and_rewind_commands() {
     assert!(io.controller.state().active_modal().is_some());
     io.controller.state_mut().pop_modal();
 
-    assert!(
-        handle_session_diagnostics(
-            &mut ctx,
-            &mut io,
-            &CommandResult::NameSession {
-                name: "daily".to_string(),
-            },
-        )
-        .await
-        .unwrap()
-    );
-    assert!(
-        handle_session_diagnostics(&mut ctx, &mut io, &CommandResult::Rewind { turn: 0 })
-            .await
-            .unwrap()
-    );
+    for result in [
+        CommandResult::NameSession {
+            name: "daily".to_string(),
+        },
+        CommandResult::Rewind { turn: 0 },
+    ] {
+        assert!(handle_session_diagnostics(&mut ctx, &mut io, &result).await.unwrap());
+    }
     assert!(
         !handle_session_diagnostics(&mut ctx, &mut io, &CommandResult::Continue)
             .await

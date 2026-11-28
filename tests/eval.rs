@@ -32,19 +32,28 @@ fn quiet_presenter() -> Arc<StructuredPresenter> {
     Arc::new(StructuredPresenter::recording(RecordingSink::new()))
 }
 
-#[tokio::test]
-async fn agent_eval_harness_reports_success() {
-    let dir = temp_dir("harness_ok");
+fn eval_dir(label: &str) -> TestDir {
+    let dir = temp_dir(label);
     std::fs::create_dir_all(&dir).unwrap();
-    let passing = EvalScenario {
-        name: "final-synthesis",
+    dir
+}
+
+fn text_scenario(name: &'static str, answer: &str, expected_final: &'static str, dir: &Path) -> EvalScenario {
+    EvalScenario {
+        name,
         prompt: "summarize",
-        turns: vec![vec![ModelStreamEvent::Text("summary".to_string())]],
-        expected_final: "summary",
+        turns: vec![vec![ModelStreamEvent::Text(answer.to_string())]],
+        expected_final,
         expected_tools: vec![],
         max_turns: 2,
-        built_in_tools: builtin_tools_for(&dir),
-    };
+        built_in_tools: builtin_tools_for(dir),
+    }
+}
+
+#[tokio::test]
+async fn agent_eval_harness_reports_success() {
+    let dir = eval_dir("harness_ok");
+    let passing = text_scenario("final-synthesis", "summary", "summary", &dir);
     assert_eq!(
         EvalHarness::run(passing, &dir).await.unwrap().scenario,
         "final-synthesis"
@@ -53,17 +62,8 @@ async fn agent_eval_harness_reports_success() {
 
 #[tokio::test]
 async fn agent_eval_harness_reports_behavior_mismatch() {
-    let dir = temp_dir("harness_mismatch");
-    std::fs::create_dir_all(&dir).unwrap();
-    let mismatch = EvalScenario {
-        name: "mismatch",
-        prompt: "summarize",
-        turns: vec![vec![ModelStreamEvent::Text("actual".to_string())]],
-        expected_final: "different",
-        expected_tools: vec![],
-        max_turns: 2,
-        built_in_tools: builtin_tools_for(&dir),
-    };
+    let dir = eval_dir("harness_mismatch");
+    let mismatch = text_scenario("mismatch", "actual", "different", &dir);
     let error = EvalHarness::run(mismatch, &dir).await.unwrap_err();
     assert_eq!(error.behavior, "final answer mismatch");
 }
@@ -102,9 +102,19 @@ fn agent_eval_harness_normalizes_ids_and_omits_content_deterministically() {
 }
 
 fn eval_engine(dir: &Path, max_turns: usize, model: Arc<MockAdapter>) -> rho::engine::AgentEngine {
+    eval_engine_in_session(dir, max_turns, model, None)
+}
+
+fn eval_engine_in_session(
+    dir: &Path,
+    max_turns: usize,
+    model: Arc<MockAdapter>,
+    session_manager: Option<SessionManager>,
+) -> rho::engine::AgentEngine {
     mock_engine(
         model,
         MockEngineConfig {
+            session_manager,
             built_in_tools: builtin_tools_for(dir),
             ..MockEngineConfig::new(
                 dir,
@@ -119,8 +129,7 @@ fn eval_engine(dir: &Path, max_turns: usize, model: Arc<MockAdapter>) -> rho::en
 
 #[tokio::test]
 async fn agent_eval_core_tool_failure() {
-    let dir = temp_dir("recovery_fail");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("recovery_fail");
     let failure = EvalScenario {
         name: "tool-failure",
         prompt: "read missing",
@@ -142,8 +151,7 @@ async fn agent_eval_core_tool_failure() {
 
 #[tokio::test]
 async fn agent_eval_core_finish_metadata_usage() {
-    let dir = temp_dir("metadata_usage");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("metadata_usage");
     let usage = rho_engine::engine::metrics::StructuralUsage {
         input_tokens: 10,
         output_tokens: 5,
@@ -175,8 +183,7 @@ async fn agent_eval_core_finish_metadata_usage() {
 
 #[tokio::test]
 async fn agent_eval_core_budget_exhaustion() {
-    let dir = temp_dir("metadata_budget");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("metadata_budget");
     let model = Arc::new(MockAdapter::default());
     model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
         "call",
@@ -211,20 +218,7 @@ async fn run_follow_up_turns(engine: &rho::engine::AgentEngine) {
 async fn run_resumed_session(dir: &Path, sid: &str) -> usize {
     let resumed_store = SessionManager::new(&dir.join("sessions"), Some(sid)).unwrap();
     let resumed_model = Arc::new(MockAdapter::text("resumed"));
-    let resumed = mock_engine(
-        resumed_model.clone(),
-        MockEngineConfig {
-            session_manager: Some(resumed_store),
-            built_in_tools: builtin_tools_for(dir),
-            ..MockEngineConfig::new(
-                dir,
-                rho::config::Config {
-                    max_turns: 3,
-                    ..Default::default()
-                },
-            )
-        },
-    );
+    let resumed = eval_engine_in_session(dir, 3, resumed_model.clone(), Some(resumed_store));
     resumed
         .run_turn(TurnRequest::new("three"), quiet_presenter())
         .await
@@ -234,8 +228,7 @@ async fn run_resumed_session(dir: &Path, sid: &str) -> usize {
 
 #[tokio::test]
 async fn agent_eval_session_follow_up_and_resume() {
-    let dir = temp_dir("session_resume");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("session_resume");
     let first_model = Arc::new(MockAdapter::default());
     first_model.add_turn(vec![Ok(ModelStreamEvent::Text("first".to_string()))]);
     first_model.add_turn(vec![Ok(ModelStreamEvent::Text("follow-up".to_string()))]);
@@ -254,22 +247,9 @@ async fn agent_eval_session_follow_up_and_resume() {
 
 #[tokio::test]
 async fn agent_eval_session_clear_starts_fresh() {
-    let dir = temp_dir("session_clear");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("session_clear");
     let cleared_model = Arc::new(MockAdapter::text("fresh"));
-    let cleared = mock_engine(
-        cleared_model.clone(),
-        MockEngineConfig {
-            built_in_tools: builtin_tools_for(&dir.join("clear")),
-            ..MockEngineConfig::new(
-                &dir.join("clear"),
-                rho::config::Config {
-                    max_turns: 2,
-                    ..Default::default()
-                },
-            )
-        },
-    );
+    let cleared = eval_engine(&dir.join("clear"), 2, cleared_model.clone());
     cleared
         .run_turn(TurnRequest::new("fresh prompt"), quiet_presenter())
         .await
@@ -301,8 +281,7 @@ fn suppressed_context_config(sessions_dir: std::path::PathBuf) -> rho::config::C
 
 #[tokio::test]
 async fn agent_eval_context_cli_flags_override_and_suppress() {
-    let dir = temp_dir("context-eval");
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = eval_dir("context-eval");
     std::fs::write(dir.join("AGENTS.md"), "# Suppressed Rules\n").unwrap();
     std::fs::write(dir.join("SYSTEM.md"), "Ignored file system prompt\n").unwrap();
 

@@ -215,19 +215,10 @@ impl ContextTracker {
 #[cfg(test)]
 mod tests {
     use super::{CompactionTiming, ContextLimitSource, ContextPolicy, ContextTracker};
-    use crate::provider::{DiscoveredModel, ModelCatalog, ProviderModels};
+    use crate::provider::ModelCatalog;
+    use crate::test_support::catalog_with;
     use rho_harness_core::provider::ModelRoute;
     use test_case::test_case;
-
-    fn catalog_with(provider: &str, id: &str, tokens: usize) -> ModelCatalog {
-        let catalog = ModelCatalog::default();
-        let model = DiscoveredModel {
-            context_tokens: Some(tokens),
-            ..DiscoveredModel::new(id, id, "")
-        };
-        catalog.set(provider, ProviderModels::Ready(vec![model]));
-        catalog
-    }
 
     fn estimate() -> usize {
         rho_harness_core::tokens::context_window_size_for_provider("m", "local")

@@ -1,7 +1,7 @@
 //! The main agent's output held while another agent is shown, merged as it arrives so returning
 //! applies it at once instead of one drain per frame.
 
-use crate::ui::interactive::{OutputEvent, PendingUiDrain};
+use crate::ui::interactive::PendingUiDrain;
 
 /// How much of the running tool's streamed output is held; its card shows only the latest anyway.
 pub const MAX_HELD_TOOL_BYTES: usize = 100 * 1024;
@@ -32,7 +32,7 @@ fn merges(last: &PendingUiDrain, next: &PendingUiDrain) -> bool {
 
 fn merge(last: &mut PendingUiDrain, next: PendingUiDrain) {
     for output in next.outputs {
-        push_output(&mut last.outputs, output);
+        output.push_coalesced(&mut last.outputs);
     }
     if next.activity.is_some() {
         last.activity = next.activity;
@@ -51,15 +51,6 @@ fn merge(last: &mut PendingUiDrain, next: PendingUiDrain) {
     last.transcript_items = next.transcript_items;
     last.trailing_recap = next.trailing_recap;
     last.a2ui_messages.extend(next.a2ui_messages);
-}
-
-/// Appends `output`, joining it to the last output of the same kind.
-fn push_output(outputs: &mut Vec<OutputEvent>, output: OutputEvent) {
-    match (outputs.last_mut(), output) {
-        (Some(OutputEvent::Text(last)), OutputEvent::Text(text))
-        | (Some(OutputEvent::StreamText(last)), OutputEvent::StreamText(text)) => last.push_str(&text),
-        (_, output) => outputs.push(output),
-    }
 }
 
 /// Keeps the last `MAX_HELD_TOOL_BYTES` of `chunks`.
@@ -85,7 +76,7 @@ fn trim_tool_chunks(chunks: &mut Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ui::interactive::{Activity, ToolStartRequest, TranscriptItem};
+    use crate::ui::interactive::{Activity, OutputEvent, ToolStartRequest, TranscriptItem};
     use test_case::test_case;
 
     fn output(text: &str) -> PendingUiDrain {

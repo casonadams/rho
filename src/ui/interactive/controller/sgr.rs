@@ -100,6 +100,7 @@ impl SgrStyle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     fn after(sequences: &[&str]) -> String {
         let mut style = SgrStyle::default();
@@ -107,39 +108,23 @@ mod tests {
         style.as_str().to_owned()
     }
 
-    #[test]
-    fn attributes_accumulate_into_one_sequence() {
-        assert_eq!(after(&["1", "31", "44"]), "\x1b[1;31;44m");
-        assert_eq!(after(&["2;3;4"]), "\x1b[2;3;4m");
-    }
-
-    #[test]
-    fn resets_clear_everything_before_what_follows_them() {
-        assert_eq!(after(&["1", "0"]), "");
-        assert_eq!(after(&["1", ""]), "");
-        assert_eq!(after(&["1", "0;32"]), "\x1b[32m");
-    }
-
-    #[test]
-    fn a_later_colour_replaces_the_earlier_one_and_default_removes_it() {
-        assert_eq!(after(&["31", "32"]), "\x1b[32m");
-        assert_eq!(after(&["31", "42", "39"]), "\x1b[42m");
-        assert_eq!(after(&["41", "49"]), "");
-    }
-
-    #[test]
-    fn attribute_off_codes_remove_only_their_attribute() {
-        assert_eq!(after(&["1", "2", "3", "22"]), "\x1b[3m");
-        assert_eq!(after(&["7", "4", "27"]), "\x1b[4m");
-        assert_eq!(after(&["9", "29"]), "");
-    }
-
-    #[test]
-    fn extended_colours_keep_their_arguments() {
-        assert_eq!(after(&["38;5;208"]), "\x1b[38;5;208m");
-        assert_eq!(after(&["1;48;2;1;2;3;4"]), "\x1b[1;4;48;2;1;2;3m");
-        assert_eq!(after(&["38:2::1:2:3", "31"]), "\x1b[31m");
-        assert_eq!(after(&["4:3"]), "\x1b[4:3m");
+    #[test_case(&["1", "31", "44"], "\x1b[1;31;44m"; "attributes accumulate into one sequence")]
+    #[test_case(&["2;3;4"], "\x1b[2;3;4m"; "combined attributes accumulate")]
+    #[test_case(&["1", "0"], ""; "reset clears everything")]
+    #[test_case(&["1", ""], ""; "empty reset clears everything")]
+    #[test_case(&["1", "0;32"], "\x1b[32m"; "reset keeps what follows it")]
+    #[test_case(&["31", "32"], "\x1b[32m"; "later colour replaces the earlier one")]
+    #[test_case(&["31", "42", "39"], "\x1b[42m"; "default foreground removes the colour")]
+    #[test_case(&["41", "49"], ""; "default background removes the colour")]
+    #[test_case(&["1", "2", "3", "22"], "\x1b[3m"; "normal intensity removes bold and dim")]
+    #[test_case(&["7", "4", "27"], "\x1b[4m"; "reverse off removes only reverse")]
+    #[test_case(&["9", "29"], ""; "strike off removes strike")]
+    #[test_case(&["38;5;208"], "\x1b[38;5;208m"; "indexed colour keeps its arguments")]
+    #[test_case(&["1;48;2;1;2;3;4"], "\x1b[1;4;48;2;1;2;3m"; "rgb colour keeps its arguments")]
+    #[test_case(&["38:2::1:2:3", "31"], "\x1b[31m"; "colon colour is replaced by a later one")]
+    #[test_case(&["4:3"], "\x1b[4:3m"; "underline style keeps its argument")]
+    fn applied_sequences_leave_the_effective_style(sequences: &[&str], expected: &str) {
+        assert_eq!(after(sequences), expected);
     }
 
     #[test]

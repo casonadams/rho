@@ -3,7 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 
 use crate::model::{AssistantContent, ChatMessage, ImageContent, ReasoningContent, ToolResultContent, UserContent};
 
-use super::{ContextTokenStats, estimate_message_tokens, estimate_text_tokens};
+use super::{ContextTokenStats, context_tokens_with, estimate_message_tokens, estimate_text_tokens};
 
 pub const DEFAULT_CACHE_CAPACITY: usize = 2048;
 /// Hard ceiling when a scan over a long history grows the cache; entries are a `u64` and a `usize`.
@@ -223,23 +223,9 @@ impl MessageTokenCache {
         last_usage_anchor: Option<(usize, usize)>,
         model: &str,
     ) -> ContextTokenStats {
-        if let Some((anchor_idx, anchor_tokens)) = last_usage_anchor
-            && anchor_idx < messages.len()
-        {
-            let trailing_estimated = self.estimate_messages_tokens_memoized(&messages[anchor_idx + 1..], model);
-            ContextTokenStats {
-                total_tokens: anchor_tokens.saturating_add(trailing_estimated),
-                usage_anchor_tokens: anchor_tokens,
-                trailing_estimated_tokens: trailing_estimated,
-            }
-        } else {
-            let estimated = self.estimate_messages_tokens_memoized(messages, model);
-            ContextTokenStats {
-                total_tokens: estimated,
-                usage_anchor_tokens: 0,
-                trailing_estimated_tokens: estimated,
-            }
-        }
+        context_tokens_with(messages, last_usage_anchor, |tail| {
+            self.estimate_messages_tokens_memoized(tail, model)
+        })
     }
 
     pub fn hits(&self) -> usize {

@@ -3,22 +3,12 @@
 use crate::ui::theme::Theme;
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 
-fn tag_start_style(tag: Tag, theme: &Theme) -> Option<String> {
-    match tag {
-        Tag::Strong => Some(anstyle::Style::new().bold().render().to_string()),
-        Tag::Emphasis => Some(anstyle::Style::new().italic().render().to_string()),
-        Tag::Strikethrough => Some(anstyle::Style::new().strikethrough().render().to_string()),
-        Tag::Link { .. } => Some(theme.highlight.render().to_string()),
-        _ => None,
-    }
-}
-
-fn tag_end_style(tag_end: TagEnd, theme: &Theme) -> Option<String> {
+fn tag_style(tag_end: TagEnd, theme: &Theme) -> Option<anstyle::Style> {
     match tag_end {
-        TagEnd::Strong => Some(anstyle::Style::new().bold().render_reset().to_string()),
-        TagEnd::Emphasis => Some(anstyle::Style::new().italic().render_reset().to_string()),
-        TagEnd::Strikethrough => Some(anstyle::Style::new().strikethrough().render_reset().to_string()),
-        TagEnd::Link => Some(theme.highlight.render_reset().to_string()),
+        TagEnd::Strong => Some(anstyle::Style::new().bold()),
+        TagEnd::Emphasis => Some(anstyle::Style::new().italic()),
+        TagEnd::Strikethrough => Some(anstyle::Style::new().strikethrough()),
+        TagEnd::Link => Some(theme.highlight),
         _ => None,
     }
 }
@@ -55,14 +45,14 @@ fn push_inline_event(out: &mut String, state: &mut InlineState, event: Event, th
             {
                 start_link(out.len(), state, *link_type, dest_url);
             }
-            if let Some(s) = tag_start_style(tag, theme) {
-                out.push_str(&s);
+            if let Some(style) = tag_style(tag.to_end(), theme) {
+                out.push_str(&style.render().to_string());
             }
         }
         Event::End(tag_end) => {
             let is_link = tag_end == TagEnd::Link;
-            if let Some(s) = tag_end_style(tag_end, theme) {
-                out.push_str(&s);
+            if let Some(style) = tag_style(tag_end, theme) {
+                out.push_str(&style.render_reset().to_string());
             }
             if is_link {
                 end_link(out, state, theme);

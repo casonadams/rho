@@ -108,15 +108,21 @@ pub(crate) fn node_label(node: &Node) -> String {
     }
 }
 
-pub(crate) fn collect_ids(nodes: &[Node], into: &mut BTreeSet<String>) {
+pub(crate) fn visit_nodes<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a Node)) {
     for node in nodes {
+        visit(node);
+        for body in node.kind.bodies() {
+            visit_nodes(body, visit);
+        }
+    }
+}
+
+pub(crate) fn collect_ids(nodes: &[Node], into: &mut BTreeSet<String>) {
+    visit_nodes(nodes, &mut |node| {
         if let Some(id) = &node.id {
             into.insert(id.clone());
         }
-        for body in node.kind.bodies() {
-            collect_ids(body, into);
-        }
-    }
+    });
 }
 
 fn parse_max(value: &Value) -> Result<usize, String> {

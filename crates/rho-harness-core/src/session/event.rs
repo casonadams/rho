@@ -47,10 +47,7 @@ impl SessionManager {
                 session_id: session_id.to_string(),
                 event,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }
@@ -127,8 +124,7 @@ mod tests {
     #[test_case(header_then_event(3, "other"), "identity does not match"; "mismatched session id")]
     fn scan_events_rejects_files_without_a_valid_header(body: String, expected: &str) {
         let dir = crate::test_support::temp_dir();
-        let path = dir.join("bad.jsonl");
-        std::fs::write(&path, &body).unwrap();
+        let path = crate::session::tests::write_session_file(&dir, "bad", &body);
         let error = scan_events(&path, "bad").unwrap_err().to_string();
         assert!(error.contains(expected), "{error}");
     }

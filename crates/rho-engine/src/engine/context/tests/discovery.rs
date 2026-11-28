@@ -32,9 +32,7 @@ async fn test_project_context_discovery() {
         "Platform:",
         "Use read to examine files",
     ];
-    for f in fragments {
-        assert!(prompt.contains(f));
-    }
+    rho_test_support::assert_mentions(&prompt, &fragments, &[]);
 }
 
 fn setup_user_skills(home: &std::path::Path, config: &std::path::Path, proj: &std::path::Path) {

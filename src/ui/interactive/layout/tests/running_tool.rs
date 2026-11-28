@@ -4,6 +4,7 @@ use crate::ui::interactive::state::{LiveCardView, RunningTool};
 use crate::ui::render::live_card::LiveCard;
 use crate::ui::theme::Theme;
 use rho_harness_core::presentation::ToolLine;
+use rho_test_support::assert_mentions;
 use std::rc::Rc;
 use test_case::test_case;
 
@@ -15,14 +16,17 @@ fn tool_with_n_lines(n: usize) -> RunningTool {
     tool
 }
 
-fn render_tool_widget(tool: &RunningTool, expanded: bool) -> String {
-    let lines = render_running_tool_widget(RunningToolWidgetInput {
+fn widget_lines(tool: &RunningTool, theme: &Theme, expanded: bool) -> Vec<String> {
+    render_running_tool_widget(RunningToolWidgetInput {
         tool,
-        theme: &Theme::default(),
+        theme,
         width: 60,
         tools_expanded: expanded,
-    });
-    lines.join("\n")
+    })
+}
+
+fn render_tool_widget(tool: &RunningTool, expanded: bool) -> String {
+    widget_lines(tool, &Theme::default(), expanded).join("\n")
 }
 
 #[test]
@@ -39,43 +43,37 @@ fn a_streamed_write_past_the_buffer_keeps_its_file_line_numbers() {
     assert!(card.contains(&format!("{lines} \u{2502} line {lines}")), "{card}");
 }
 
-#[test]
-fn running_tool_widget_large_output_collapsed() {
-    let tool = tool_with_n_lines(120);
-    let full = render_tool_widget(&tool, false);
-
-    assert!(full.contains("... (115 earlier lines, Ctrl+O to expand)"));
-    assert!(full.contains("line 116") && full.contains("line 120"));
-    assert!(!full.contains("line 1\n") && !full.contains("line 50\n") && !full.contains("line 100\n"));
-}
-
-#[test]
-fn running_tool_widget_large_output_expanded() {
-    let tool = tool_with_n_lines(120);
-    let full_expanded = render_tool_widget(&tool, true);
-
-    assert!(full_expanded.contains("line 1") && full_expanded.contains("line 120"));
-    assert!(!full_expanded.contains("earlier lines"));
-}
-
-#[test]
-fn running_tool_widget_boundary_50_lines() {
-    let tool_50 = tool_with_n_lines(50);
-    let full_50 = render_tool_widget(&tool_50, false);
-    assert!(full_50.contains("... (45 earlier lines, Ctrl+O to expand)") && full_50.contains("line 50"));
-}
-
-#[test]
-fn running_tool_widget_boundary_51_lines() {
-    let tool_51 = tool_with_n_lines(51);
-    let full_51 = render_tool_widget(&tool_51, false);
-    assert!(full_51.contains("... (46 earlier lines, Ctrl+O to expand)"));
-    assert!(full_51.contains("line 47") && full_51.contains("line 51") && !full_51.contains("line 46\n"));
+#[test_case(
+    120,
+    false,
+    &["... (115 earlier lines, Ctrl+O to expand)", "line 116", "line 120"],
+    &["line 1\n", "line 50\n", "line 100\n"];
+    "large output collapsed"
+)]
+#[test_case(120, true, &["line 1", "line 120"], &["earlier lines"]; "large output expanded")]
+#[test_case(50, false, &["... (45 earlier lines, Ctrl+O to expand)", "line 50"], &[]; "boundary 50 lines")]
+#[test_case(
+    51,
+    false,
+    &["... (46 earlier lines, Ctrl+O to expand)", "line 47", "line 51"],
+    &["line 46\n"];
+    "boundary 51 lines"
+)]
+fn running_tool_widget_shows_the_output_tail_unless_expanded(
+    lines: usize,
+    expanded: bool,
+    contains: &[&str],
+    absent: &[&str],
+) {
+    assert_mentions(
+        &render_tool_widget(&tool_with_n_lines(lines), expanded),
+        contains,
+        absent,
+    );
 }
 
 #[test]
 fn running_tool_widget_large_output_with_soft_wrapping() {
-    let theme = Theme::default();
     let mut tool = RunningTool::new("bash", serde_json::json!({"command": "wrapped"}));
     let mut output = String::new();
     for i in 1..=55 {
@@ -86,13 +84,7 @@ fn running_tool_widget_large_output_with_soft_wrapping() {
         .push_str("line 56: this is a very long line that will definitely wrap across multiple visual terminal rows\n");
     tool.append_chunk(&output);
 
-    let lines = render_running_tool_widget(RunningToolWidgetInput {
-        tool: &tool,
-        theme: &theme,
-        width: 60,
-        tools_expanded: false,
-    });
-    let full = lines.join("\n");
+    let full = render_tool_widget(&tool, false);
     // 56 total logical lines. Line 56 wraps into 4 visual lines at inner width 26.
     // 55 single lines + 4 wrapped lines = 59 visual lines. Showing 5 visual lines means 54 skipped.
     assert!(full.contains("earlier lines"));
@@ -113,13 +105,7 @@ fn running_subagent_and_workflow_cards_show_streamed_output_tail(name: &str) {
         ..Theme::default()
     };
     for theme in [Theme::default(), structured] {
-        let tool = streamed_tool(name);
-        let lines = render_running_tool_widget(RunningToolWidgetInput {
-            tool: &tool,
-            theme: &theme,
-            width: 60,
-            tools_expanded: false,
-        });
+        let lines = widget_lines(&streamed_tool(name), &theme, false);
         let text = crate::ui::block::strip_ansi(&lines.join("\n"));
         assert!(text.contains("... (3 earlier lines, Ctrl+O to expand)"), "{text}");
         assert!(text.contains("step line 4") && text.contains("step line 8"), "{text}");
@@ -172,12 +158,7 @@ fn running_tool_widget_starts_with_empty_line_pad() {
     let mut theme = Theme::default();
     theme.block_style = crate::ui::theme::BlockStyle::Solid;
     let tool = RunningTool::new("bash", serde_json::json!({"command": "echo hello"}));
-    let lines = render_running_tool_widget(RunningToolWidgetInput {
-        tool: &tool,
-        theme: &theme,
-        width: 60,
-        tools_expanded: false,
-    });
+    let lines = widget_lines(&tool, &theme, false);
     assert!(!lines.is_empty());
     assert_eq!(
         lines[0], "",

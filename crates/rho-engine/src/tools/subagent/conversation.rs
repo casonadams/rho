@@ -24,18 +24,16 @@ pub(crate) const TOOL_CALLS_ARTIFACT: &str = "tool-calls";
 pub(crate) const FILE_VERSIONS_ARTIFACT: &str = "file-versions";
 const MAX_NOTED_OTHERS: usize = 20;
 
+fn named_artifact<'a>(task: &'a Task, name: &str) -> Option<&'a Artifact> {
+    task.artifacts.iter().find(|a| a.name.as_deref() == Some(name))
+}
+
 pub(crate) fn artifact_data<'a>(task: &'a Task, name: &str) -> Option<&'a Value> {
-    task.artifacts
-        .iter()
-        .find(|a| a.name.as_deref() == Some(name))
-        .and_then(|a| a.parts.iter().find_map(|p| p.data.as_ref()))
+    named_artifact(task, name).and_then(|a| a.parts.iter().find_map(|p| p.data.as_ref()))
 }
 
 pub(crate) fn artifact_text<'a>(task: &'a Task, name: &str) -> Option<&'a str> {
-    task.artifacts
-        .iter()
-        .find(|a| a.name.as_deref() == Some(name))
-        .and_then(|a| a.parts.iter().find_map(|p| p.text.as_deref()))
+    named_artifact(task, name).and_then(|a| a.parts.iter().find_map(|p| p.text.as_deref()))
 }
 
 fn file_versions(task: &Task) -> BTreeMap<String, Fingerprint> {

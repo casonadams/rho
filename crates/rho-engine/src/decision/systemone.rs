@@ -1,14 +1,13 @@
 //! TypeSafe System One (`POST /v1/systemone`) and OpenRouter Decisions (`POST /api/alpha/decisions`) client.
 
 use super::post_decision;
-use super::types::{DecisionAnswer, DecisionModel, DecisionQuestion, DecisionRequest, DecisionResponse, DecisionUsage};
+use super::types::{DecisionModel, DecisionQuestion, DecisionRequest, DecisionResponse, DecisionUsage};
 use crate::http::bearer;
 use crate::provider::error::{HttpFailure, error_message_or_excerpt};
 use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 use rho_harness_core::error::AppError;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
 
 pub const TYPESAFE_BASE_URL: &str = "https://api.typesafe.ai";
 pub const OPENROUTER_DECISIONS_BASE_URL: &str = "https://openrouter.ai/api/alpha";
@@ -121,12 +120,14 @@ struct WireUsage {
     output_tokens: u64,
 }
 
-#[derive(Deserialize)]
-struct WireResponse {
-    #[serde(default)]
-    answers: BTreeMap<String, DecisionAnswer>,
-    #[serde(default)]
-    usage: Option<WireUsage>,
+impl From<WireUsage> for DecisionUsage {
+    fn from(u: WireUsage) -> Self {
+        Self {
+            input_tokens: u.input_tokens,
+            output_tokens: u.output_tokens,
+            total_tokens: u.input_tokens + u.output_tokens,
+        }
+    }
 }
 
 fn friendly_error(status: Option<u16>, body: &str) -> String {
@@ -153,46 +154,21 @@ impl DecisionModel for SystemOneClient {
 
     async fn decide(&self, request: DecisionRequest) -> Result<DecisionResponse, AppError> {
         let body = build_request_body(&self.model, &request);
-        let parsed: WireResponse =
-            post_decision(&self.endpoint, self.headers(), &body, "System One", friendly_error).await?;
-        let usage = parsed.usage.map_or_else(DecisionUsage::default, |u| DecisionUsage {
-            input_tokens: u.input_tokens,
-            output_tokens: u.output_tokens,
-            total_tokens: u.input_tokens + u.output_tokens,
-        });
-        Ok(DecisionResponse {
-            answers: parsed.answers,
-            usage,
-        })
+        post_decision::<WireUsage>(&self.endpoint, self.headers(), &body, "System One", friendly_error).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpListener;
+    use crate::decision::serve_one_json;
 
     #[tokio::test]
     async fn typesafe_client_sends_state_and_decodes_answers() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-
-        let server = tokio::spawn(async move {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 4096];
-            let n = sock.read(&mut buf).await.unwrap();
-            let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            let payload =
-                r#"{"answers":{"ok":{"type":"noul","noul":0.88}},"usage":{"input_tokens":50,"output_tokens":0}}"#;
-            let resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                payload.len(),
-                payload
-            );
-            sock.write_all(resp.as_bytes()).await.unwrap();
-            req
-        });
+        let (addr, server) = serve_one_json(
+            r#"{"answers":{"ok":{"type":"noul","noul":0.88}},"usage":{"input_tokens":50,"output_tokens":0}}"#,
+        )
+        .await;
 
         let client =
             SystemOneClient::typesafe("ts-key", "jev-latest").with_endpoint(format!("http://{addr}/v1/systemone"));

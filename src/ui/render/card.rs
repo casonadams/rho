@@ -269,11 +269,9 @@ pub(crate) fn format_tool_output(tool_name: &str, clean: &str, width: usize, exp
     out
 }
 
-fn append_generic_output(content: &mut String, tool: &ToolLine, width: usize, expanded: bool, theme: &Theme) {
+pub(crate) fn generic_output(tool: &ToolLine, width: usize, expanded: bool, theme: &Theme) -> Option<String> {
     let clean = replace_tabs(raw_output(tool).trim_end());
-    if !clean.is_empty() {
-        push_section(content, &format_tool_output(&tool.name, &clean, width, expanded, theme));
-    }
+    (!clean.is_empty()).then(|| format_tool_output(&tool.name, &clean, width, expanded, theme))
 }
 
 fn edit_diff(tool: &ToolLine, expanded: bool, width: usize, theme: &Theme) -> Option<String> {
@@ -349,8 +347,11 @@ pub(crate) fn append_tool_body(content: &mut String, tool: &ToolLine, width: usi
         if view.show_read_expanded {
             append_read_expanded(content, tool, theme);
         }
-    } else if !append_edit_or_write(content, tool, width, view, theme) && shows_output_body(tool, view) {
-        append_generic_output(content, tool, width, view.expanded, theme);
+    } else if !append_edit_or_write(content, tool, width, view, theme)
+        && shows_output_body(tool, view)
+        && let Some(output) = generic_output(tool, width, view.expanded, theme)
+    {
+        push_section(content, &output);
     }
     if tool.is_error && tool.name == "edit" {
         append_failed_edit_attempt(content, tool, view, width, theme);

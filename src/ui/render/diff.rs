@@ -333,6 +333,7 @@ pub fn format_entry_diff(input: EntryDiffInput<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn tokenize_handles_multibyte_unicode_without_panicking() {
@@ -417,22 +418,14 @@ mod tests {
         assert_eq!(format_entry_diff(input), expected);
     }
 
-    #[test]
-    fn compute_token_diff_matches_identical_tokens() {
-        let old_tokens = vec!["hello", " ", "world"];
-        let new_tokens = vec!["hello", " ", "world"];
-        let diff = compute_token_diff(&old_tokens, &new_tokens);
-        assert_eq!(
-            diff,
-            vec![DiffToken::Same("hello"), DiffToken::Same(" "), DiffToken::Same("world"),]
-        );
-    }
-
-    #[test]
-    fn compute_token_diff_handles_add_and_remove() {
-        let old_tokens = vec!["old"];
-        let new_tokens = vec!["new"];
-        let diff = compute_token_diff(&old_tokens, &new_tokens);
-        assert_eq!(diff, vec![DiffToken::Removed("old"), DiffToken::Added("new")]);
+    #[test_case(
+        &["hello", " ", "world"],
+        &["hello", " ", "world"],
+        &[DiffToken::Same("hello"), DiffToken::Same(" "), DiffToken::Same("world")];
+        "identical tokens match"
+    )]
+    #[test_case(&["old"], &["new"], &[DiffToken::Removed("old"), DiffToken::Added("new")]; "add and remove")]
+    fn compute_token_diff_pairs_old_and_new_tokens(old_tokens: &[&str], new_tokens: &[&str], expected: &[DiffToken]) {
+        assert_eq!(compute_token_diff(old_tokens, new_tokens), expected);
     }
 }

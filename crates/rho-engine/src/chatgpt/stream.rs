@@ -483,17 +483,14 @@ impl crate::provider::sse::SseStreamParser for SseParser {
     }
 
     fn finish(&mut self) -> SseEvents {
-        if self.terminated {
-            return Vec::new();
-        }
-        let dropped = self.pending_tool_calls.len();
-        let detail = if dropped > 0 {
-            format!(" with {dropped} unfinished tool call(s)")
-        } else {
-            String::new()
-        };
-        vec![Err(rho_harness_core::error::AppError::Network(format!(
-            "ChatGPT stream closed before a terminal event{detail}"
-        )))]
+        crate::provider::sse::closed_before_terminal(self.terminated, || {
+            let dropped = self.pending_tool_calls.len();
+            let detail = if dropped > 0 {
+                format!(" with {dropped} unfinished tool call(s)")
+            } else {
+                String::new()
+            };
+            format!("ChatGPT stream closed before a terminal event{detail}")
+        })
     }
 }

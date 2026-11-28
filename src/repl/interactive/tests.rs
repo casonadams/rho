@@ -1,14 +1,18 @@
 use super::{CompletionSet, InteractiveHistory, ModelItem};
 
+fn model_item(id: &str, provider: &str, description: &str) -> ModelItem {
+    ModelItem {
+        id: id.to_string(),
+        provider: provider.to_string(),
+        description: description.to_string(),
+    }
+}
+
 #[test]
 fn completion_reports_replacement_spans_for_commands_and_arguments() {
     let sources = super::CompletionSources::new()
         .with_templates(vec!["deploy".to_string()])
-        .with_models(vec![ModelItem {
-            id: "gpt-4o".to_string(),
-            provider: "openai".to_string(),
-            description: "128k ctx".to_string(),
-        }]);
+        .with_models(vec![model_item("gpt-4o", "openai", "128k ctx")]);
     let completions = CompletionSet::from_sources(sources);
 
     let command = completions.complete("/dep", 4);
@@ -22,11 +26,8 @@ fn completion_reports_replacement_spans_for_commands_and_arguments() {
 
 #[test]
 fn model_completion_keeps_the_listing_provider() {
-    let sources = super::CompletionSources::new().with_models(vec![ModelItem {
-        id: "deepseek-v4.1-flash".to_string(),
-        provider: "ollama-cloud".to_string(),
-        description: "1M ctx".to_string(),
-    }]);
+    let sources =
+        super::CompletionSources::new().with_models(vec![model_item("deepseek-v4.1-flash", "ollama-cloud", "1M ctx")]);
     let completions = CompletionSet::from_sources(sources);
 
     let matched = completions.complete("/model deepseek", 15);

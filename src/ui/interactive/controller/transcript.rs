@@ -4,7 +4,7 @@ use super::ansi::{
 };
 use super::backend::TerminalBackend;
 use super::cache::{TranscriptRenderCache, target_slot};
-use crate::ui::interactive::{TranscriptItem, TranscriptRenderInput, render_transcript_item};
+use crate::ui::interactive::{InteractiveState, TranscriptItem, TranscriptRenderInput, render_transcript_item};
 use crate::ui::theme::{BlockStyle, CursorMode, Theme};
 use std::io;
 
@@ -43,13 +43,26 @@ impl<B: TerminalBackend> TerminalController<B> {
         self.state.tools_expanded()
     }
 
-    pub fn set_tools_expanded(&mut self, expanded: bool) -> io::Result<bool> {
-        if self.state.tools_expanded() == expanded {
-            return Ok(expanded);
+    fn set_view_state<T: Copy + PartialEq>(
+        &mut self,
+        current: fn(&InteractiveState) -> T,
+        set: fn(&mut InteractiveState, T),
+        value: T,
+    ) -> io::Result<T> {
+        if current(&self.state) == value {
+            return Ok(value);
         }
-        self.state_mut().set_tools_expanded(expanded);
+        set(self.state_mut(), value);
         self.redraw_transcript_or_live()?;
-        Ok(expanded)
+        Ok(value)
+    }
+
+    pub fn set_tools_expanded(&mut self, expanded: bool) -> io::Result<bool> {
+        self.set_view_state(
+            InteractiveState::tools_expanded,
+            InteractiveState::set_tools_expanded,
+            expanded,
+        )
     }
 
     pub fn toggle_tools_expanded(&mut self) -> io::Result<bool> {
@@ -61,12 +74,11 @@ impl<B: TerminalBackend> TerminalController<B> {
     }
 
     pub fn set_hide_thinking(&mut self, hide: bool) -> io::Result<bool> {
-        if self.state.hide_thinking() == hide {
-            return Ok(hide);
-        }
-        self.state_mut().set_hide_thinking(hide);
-        self.redraw_transcript_or_live()?;
-        Ok(hide)
+        self.set_view_state(
+            InteractiveState::hide_thinking,
+            InteractiveState::set_hide_thinking,
+            hide,
+        )
     }
 
     pub fn toggle_thinking(&mut self) -> io::Result<bool> {

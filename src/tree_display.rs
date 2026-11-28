@@ -68,52 +68,42 @@ struct TreeDisplayBuilder<'a> {
     entries: Vec<TreeEntryDisplay>,
 }
 
+fn labelled_preview(label: &str, text: Option<String>) -> String {
+    format!("{label}: \"{}\"", truncate_preview(&text.unwrap_or_default(), 45))
+}
+
+fn first_assistant_text(content: &[AssistantContent]) -> Option<String> {
+    content.first().map(|c| match c {
+        AssistantContent::Text(t) => t.text.clone(),
+        _ => format!("{:?}", c),
+    })
+}
+
 fn user_preview(node: &TreeNodeData) -> String {
-    let text = node
-        .messages
-        .iter()
-        .find_map(|m| match m {
-            ChatMessage::User { content } => content.first().map(|c| match c {
-                UserContent::Text(t) => t.text.clone(),
-                _ => format!("{:?}", c),
-            }),
-            _ => None,
-        })
-        .unwrap_or_default();
-    format!("User: \"{}\"", truncate_preview(&text, 45))
+    let text = node.messages.iter().find_map(|m| match m {
+        ChatMessage::User { content } => content.first().map(|c| match c {
+            UserContent::Text(t) => t.text.clone(),
+            _ => format!("{:?}", c),
+        }),
+        _ => None,
+    });
+    labelled_preview("User", text)
 }
 
 fn assistant_preview(node: &TreeNodeData) -> String {
-    let text = node
-        .messages
-        .iter()
-        .find_map(|m| match m {
-            ChatMessage::Assistant { content, .. } => content.first().map(|c| match c {
-                AssistantContent::Text(t) => t.text.clone(),
-                _ => format!("{:?}", c),
-            }),
-            _ => None,
-        })
-        .unwrap_or_default();
-    format!("Assistant: \"{}\"", truncate_preview(&text, 45))
+    let text = node.messages.iter().find_map(|m| match m {
+        ChatMessage::Assistant { content, .. } => first_assistant_text(content),
+        _ => None,
+    });
+    labelled_preview("Assistant", text)
 }
 
 fn summary_preview(node: &TreeNodeData) -> String {
-    let text = node
-        .messages
-        .first()
-        .map(|m| match m {
-            ChatMessage::Assistant { content, .. } => content
-                .first()
-                .map(|c| match c {
-                    AssistantContent::Text(t) => t.text.clone(),
-                    _ => format!("{:?}", c),
-                })
-                .unwrap_or_default(),
-            _ => format!("{:?}", m),
-        })
-        .unwrap_or_default();
-    format!("Summary: \"{}\"", truncate_preview(&text, 45))
+    let text = node.messages.first().map(|m| match m {
+        ChatMessage::Assistant { content, .. } => first_assistant_text(content).unwrap_or_default(),
+        _ => format!("{:?}", m),
+    });
+    labelled_preview("Summary", text)
 }
 
 fn node_preview(node: &TreeNodeData) -> String {

@@ -83,8 +83,10 @@ fn save_credentials(path: &Path, credentials: &HashMap<String, StoredCredential>
     write_atomic(path, &json, 0o600).map_err(|e| write_error(path, e))
 }
 
-fn join_error(error: tokio::task::JoinError) -> AppError {
-    AppError::Auth(format!("Auth file task failed: {error}"))
+async fn run_blocking<T: Send + 'static>(task: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+    tokio::task::spawn_blocking(task)
+        .await
+        .map_err(|error| AppError::Auth(format!("Auth file task failed: {error}")))?
 }
 
 /// Exclusive advisory lock on `<auth file>.lock`, shared by every rho process; released on drop.
@@ -119,9 +121,7 @@ pub(super) fn lock_auth_file(path: &Path) -> Result<AuthFileLock> {
 
 pub(super) async fn lock_auth_file_async(path: &Path) -> Result<AuthFileLock> {
     let path = path.to_path_buf();
-    tokio::task::spawn_blocking(move || lock_auth_file(&path))
-        .await
-        .map_err(join_error)?
+    run_blocking(move || lock_auth_file(&path)).await
 }
 
 /// Rewrites only `provider`'s entry on top of the latest file contents. Caller must hold the lock.
@@ -141,9 +141,7 @@ pub(super) fn write_entry(path: &Path, provider: &str, entry: Option<&StoredCred
 
 pub(super) async fn write_entry_async(path: &Path, provider: &str, entry: Option<StoredCredential>) -> Result<()> {
     let (path, provider) = (path.to_path_buf(), provider.to_string());
-    tokio::task::spawn_blocking(move || write_entry(&path, &provider, entry.as_ref()))
-        .await
-        .map_err(join_error)?
+    run_blocking(move || write_entry(&path, &provider, entry.as_ref())).await
 }
 
 pub(super) async fn write_entry_locked_async(
@@ -153,7 +151,5 @@ pub(super) async fn write_entry_locked_async(
     entry: StoredCredential,
 ) -> Result<()> {
     let (path, provider) = (path.to_path_buf(), provider.to_string());
-    tokio::task::spawn_blocking(move || write_entry_locked(&path, &provider, Some(&entry)))
-        .await
-        .map_err(join_error)?
+    run_blocking(move || write_entry_locked(&path, &provider, Some(&entry))).await
 }

@@ -3,34 +3,41 @@ use super::super::prompts::{
     build_summarization_prompt, build_turn_prefix_prompt, build_update_summarization_prompt,
     compose_compaction_summary, merge_split_turn_summary,
 };
+use rho_test_support::assert_mentions;
 
 #[test]
 fn test_system_prompt_spec() {
-    assert!(SUMMARIZATION_SYSTEM_PROMPT.contains("You are a context summarization assistant."));
-    assert!(SUMMARIZATION_SYSTEM_PROMPT.contains("Do NOT continue the conversation."));
-    assert!(SUMMARIZATION_SYSTEM_PROMPT.contains("ONLY output the structured summary."));
+    assert_mentions(
+        SUMMARIZATION_SYSTEM_PROMPT,
+        &[
+            "You are a context summarization assistant.",
+            "Do NOT continue the conversation.",
+            "ONLY output the structured summary.",
+        ],
+        &[],
+    );
 }
 
 #[test]
 fn test_build_summarization_prompt_without_instructions() {
     let transcript = "[User]: hello\n[Assistant]: hi";
     let prompt = build_summarization_prompt(transcript, None);
-    let expected = [
-        "<conversation>\n",
-        transcript,
-        "</conversation>\n\n",
-        SUMMARIZATION_PROMPT,
-        "## Goal",
-        "## Constraints & Preferences",
-        "## Progress",
-        "## Key Decisions",
-        "## Next Steps",
-        "## Critical Context",
-    ];
-    for section in expected {
-        assert!(prompt.contains(section));
-    }
-    assert!(!prompt.contains("Additional focus:"));
+    assert_mentions(
+        &prompt,
+        &[
+            "<conversation>\n",
+            transcript,
+            "</conversation>\n\n",
+            SUMMARIZATION_PROMPT,
+            "## Goal",
+            "## Constraints & Preferences",
+            "## Progress",
+            "## Key Decisions",
+            "## Next Steps",
+            "## Critical Context",
+        ],
+        &["Additional focus:"],
+    );
 }
 
 #[test]
@@ -48,17 +55,17 @@ fn test_build_update_summarization_prompt() {
     let prev_summary = "## Goal\nPrior goal\n\n## Progress\n### Done\n- [x] Step 1";
 
     let prompt = build_update_summarization_prompt(transcript, prev_summary, None);
-    let expected = [
-        "<conversation>\n[User]: new step\n[Assistant]: completed\n</conversation>",
-        "<previous-summary>\n## Goal\nPrior goal\n\n## Progress\n### Done\n- [x] Step 1\n</previous-summary>",
-        UPDATE_SUMMARIZATION_PROMPT,
-        "RULES:",
-        "PRESERVE all existing information",
-    ];
-    for section in expected {
-        assert!(prompt.contains(section));
-    }
-    assert!(!prompt.contains("Additional focus:"));
+    assert_mentions(
+        &prompt,
+        &[
+            "<conversation>\n[User]: new step\n[Assistant]: completed\n</conversation>",
+            "<previous-summary>\n## Goal\nPrior goal\n\n## Progress\n### Done\n- [x] Step 1\n</previous-summary>",
+            UPDATE_SUMMARIZATION_PROMPT,
+            "RULES:",
+            "PRESERVE all existing information",
+        ],
+        &["Additional focus:"],
+    );
 }
 
 #[test]
@@ -71,18 +78,19 @@ fn test_build_update_summarization_prompt_with_instructions() {
 fn test_build_turn_prefix_prompt() {
     let prefix = "[User]: massive task\n[Assistant]: part 1 of 100";
     let prompt = build_turn_prefix_prompt(prefix, None);
-    let expected = [
-        "<conversation>\n",
-        prefix,
-        "</conversation>\n\n",
-        TURN_PREFIX_SUMMARIZATION_PROMPT,
-        "## Original Request",
-        "## Early Progress",
-        "## Context for Suffix",
-    ];
-    for section in expected {
-        assert!(prompt.contains(section));
-    }
+    assert_mentions(
+        &prompt,
+        &[
+            "<conversation>\n",
+            prefix,
+            "</conversation>\n\n",
+            TURN_PREFIX_SUMMARIZATION_PROMPT,
+            "## Original Request",
+            "## Early Progress",
+            "## Context for Suffix",
+        ],
+        &[],
+    );
 }
 
 #[test]

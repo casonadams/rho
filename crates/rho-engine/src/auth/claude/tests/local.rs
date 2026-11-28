@@ -1,106 +1,68 @@
 use crate::auth::claude::local::*;
 use crate::test_support::TestDir;
 use rho_harness_core::auth::StoredCredential;
+use test_case::test_case;
 
-#[test]
-fn test_parse_credentials_iso_date() {
-    let raw = r#"{
-        "claudeAiOauth": {
-            "accessToken": "sk-ant-oat01-test-token",
-            "refreshToken": "sk-ant-ort01-refresh-token",
-            "expiresAt": "2026-06-01T12:00:00.000Z",
-            "scopes": ["user:inference"]
-        }
-    }"#;
-    let (access, refresh, exp) = parse_claude_credentials_json(raw).unwrap();
-    assert_eq!(access, "sk-ant-oat01-test-token");
-    assert_eq!(refresh.as_deref(), Some("sk-ant-ort01-refresh-token"));
-    assert!(exp.is_some());
-    assert!(exp.unwrap() > 1700000000000);
+const ISO_DATE: &str = r#"{
+    "claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-test-token",
+        "refreshToken": "sk-ant-ort01-refresh-token",
+        "expiresAt": "2026-06-01T12:00:00.000Z",
+        "scopes": ["user:inference"]
+    }
+}"#;
+const NUMERIC_MS: &str = r#"{
+    "claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-numeric-token",
+        "refreshToken": "sk-ant-ort01-numeric-refresh",
+        "expiresAt": 1777684466674
+    }
+}"#;
+const NUMERIC_SECONDS: &str = r#"{
+    "claudeAiOauth": {
+        "accessToken": "sk-ant-oat01-sec-token",
+        "expiresAt": 1800000000
+    }
+}"#;
+const FLAT_OBJECT: &str = r#"{
+    "accessToken": "sk-ant-oat01-flat",
+    "refreshToken": "sk-ant-ort01-flat-ref"
+}"#;
+
+#[test_case(ISO_DATE, "sk-ant-oat01-test-token", Some("sk-ant-ort01-refresh-token"), Some(1780315200000); "iso date")]
+#[test_case(NUMERIC_MS, "sk-ant-oat01-numeric-token", Some("sk-ant-ort01-numeric-refresh"), Some(1777684466674); "numeric ms")]
+#[test_case(NUMERIC_SECONDS, "sk-ant-oat01-sec-token", None, Some(1800000000000); "numeric seconds")]
+#[test_case(FLAT_OBJECT, "sk-ant-oat01-flat", Some("sk-ant-ort01-flat-ref"), None; "flat object")]
+fn test_parse_credentials(raw: &str, access: &str, refresh: Option<&str>, expires_at_ms: Option<i64>) {
+    let (actual_access, actual_refresh, actual_expiry) = parse_claude_credentials_json(raw).unwrap();
+    assert_eq!(
+        (actual_access.as_str(), actual_refresh.as_deref(), actual_expiry),
+        (access, refresh, expires_at_ms)
+    );
 }
 
-#[test]
-fn test_parse_credentials_numeric_ms() {
-    let raw = r#"{
-        "claudeAiOauth": {
-            "accessToken": "sk-ant-oat01-numeric-token",
-            "refreshToken": "sk-ant-ort01-numeric-refresh",
-            "expiresAt": 1777684466674
-        }
-    }"#;
-    let (access, refresh, exp) = parse_claude_credentials_json(raw).unwrap();
-    assert_eq!(access, "sk-ant-oat01-numeric-token");
-    assert_eq!(refresh.as_deref(), Some("sk-ant-ort01-numeric-refresh"));
-    assert_eq!(exp, Some(1777684466674));
-}
-
-#[test]
-fn test_parse_credentials_numeric_seconds() {
-    let raw = r#"{
-        "claudeAiOauth": {
-            "accessToken": "sk-ant-oat01-sec-token",
-            "expiresAt": 1800000000
-        }
-    }"#;
-    let (access, refresh, exp) = parse_claude_credentials_json(raw).unwrap();
-    assert_eq!(access, "sk-ant-oat01-sec-token");
-    assert_eq!(refresh, None);
-    assert_eq!(exp, Some(1800000000000));
-}
-
-#[test]
-fn test_parse_credentials_flat_object() {
-    let raw = r#"{
-        "accessToken": "sk-ant-oat01-flat",
-        "refreshToken": "sk-ant-ort01-flat-ref"
-    }"#;
-    let (access, refresh, exp) = parse_claude_credentials_json(raw).unwrap();
-    assert_eq!(access, "sk-ant-oat01-flat");
-    assert_eq!(refresh.as_deref(), Some("sk-ant-ort01-flat-ref"));
-    assert_eq!(exp, None);
-}
-
-#[test]
-fn test_parse_credentials_missing_access_token() {
-    let raw = r#"{"claudeAiOauth": {"refreshToken": "sk-ant-ort01-only"}}"#;
+#[test_case(r#"{"claudeAiOauth": {"refreshToken": "sk-ant-ort01-only"}}"#; "absent")]
+#[test_case(r#"{"claudeAiOauth": {"accessToken": "   "}}"#; "blank")]
+fn test_parse_credentials_missing_access_token(raw: &str) {
     assert!(parse_claude_credentials_json(raw).is_none());
-
-    let raw_empty = r#"{"claudeAiOauth": {"accessToken": "   "}}"#;
-    assert!(parse_claude_credentials_json(raw_empty).is_none());
 }
 
-#[test]
-fn test_parse_claude_json_metadata_valid() {
-    let raw = r#"{
-        "oauthAccount": {
-            "accountUuid": "user-uuid-123",
-            "organizationUuid": "org-uuid-456",
-            "emailAddress": "dev@example.com"
-        }
-    }"#;
-    let (id, email) = parse_claude_json_metadata(raw);
-    assert_eq!(id.as_deref(), Some("org-uuid-456"));
-    assert_eq!(email.as_deref(), Some("dev@example.com"));
-}
-
-#[test]
-fn test_parse_claude_json_metadata_account_uuid_fallback() {
-    let raw = r#"{
-        "oauthAccount": {
-            "accountUuid": "fallback-user-uuid",
-            "emailAddress": "fallback@example.com"
-        }
-    }"#;
-    let (id, email) = parse_claude_json_metadata(raw);
-    assert_eq!(id.as_deref(), Some("fallback-user-uuid"));
-    assert_eq!(email.as_deref(), Some("fallback@example.com"));
-}
-
-#[test]
-fn test_parse_claude_json_metadata_missing() {
-    let (id, email) = parse_claude_json_metadata(r#"{"other": 123}"#);
-    assert_eq!(id, None);
-    assert_eq!(email, None);
+#[test_case(
+    r#"{"oauthAccount": {"accountUuid": "user-uuid-123", "organizationUuid": "org-uuid-456", "emailAddress": "dev@example.com"}}"#,
+    Some("org-uuid-456"),
+    Some("dev@example.com");
+    "valid"
+)]
+#[test_case(
+    r#"{"oauthAccount": {"accountUuid": "fallback-user-uuid", "emailAddress": "fallback@example.com"}}"#,
+    Some("fallback-user-uuid"),
+    Some("fallback@example.com");
+    "account uuid fallback"
+)]
+#[test_case(r#"{"other": 123}"#, None, None; "missing")]
+fn test_parse_claude_json_metadata(raw: &str, id: Option<&str>, email: Option<&str>) {
+    let (actual_id, actual_email) = parse_claude_json_metadata(raw);
+    assert_eq!((actual_id.as_deref(), actual_email.as_deref()), (id, email));
 }
 
 fn assert_detected_oauth(cred: StoredCredential) {

@@ -391,53 +391,30 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_transport_json_response() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}/mcp");
+        let (listener, url) = loopback().await;
+        let response = json_ok("", r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#);
+        let server = tokio::spawn(async move { answer_raw(&listener, &response).await });
 
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 1024];
-            let n = socket.read(&mut buf).await.unwrap();
-            let req_str = String::from_utf8_lossy(&buf[..n]);
-            assert!(req_str.contains("mcp-protocol-version: 2025-11-25"));
+        let res = transport(url, BTreeMap::new())
+            .request("tools/list", None)
+            .await
+            .unwrap();
 
-            let resp_body = r#"{"jsonrpc":"2.0","id":1,"result":{"tools":[]}}"#;
-            let http_resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                resp_body.len(),
-                resp_body
-            );
-            socket.write_all(http_resp.as_bytes()).await.unwrap();
-        });
-
-        let transport = McpTransport::new_http(url, McpTransportKind::StreamableHttp, BTreeMap::new(), None, None);
-        let res = transport.request("tools/list", None).await.unwrap();
         assert_eq!(res, serde_json::json!({ "tools": [] }));
+        assert!(server.await.unwrap().contains("mcp-protocol-version: 2025-11-25"));
     }
 
     #[tokio::test]
     async fn test_http_transport_sse_streaming() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}/mcp");
-
+        let (listener, url) = loopback().await;
         tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 1024];
-            let _ = socket.read(&mut buf).await.unwrap();
-
-            let resp_body =
+            let event =
                 "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"status\":\"streaming_ok\"}}\n\n";
-            let http_resp = format!(
-                "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n{}",
-                resp_body
-            );
-            socket.write_all(http_resp.as_bytes()).await.unwrap();
+            answer_raw(&listener, &format!("{SSE_HEAD}{event}")).await
         });
 
-        let transport = McpTransport::new_http(url, McpTransportKind::StreamableHttp, BTreeMap::new(), None, None);
-        let res = transport.request("ping", None).await.unwrap();
+        let res = transport(url, BTreeMap::new()).request("ping", None).await.unwrap();
+
         assert_eq!(res, serde_json::json!({ "status": "streaming_ok" }));
     }
 
@@ -455,76 +432,46 @@ mod tests {
 
     #[tokio::test]
     async fn test_http_transport_headers_and_session() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}/mcp");
-
-        tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 1024];
-            let n = socket.read(&mut buf).await.unwrap();
-            let req_str = String::from_utf8_lossy(&buf[..n]);
-            assert!(req_str.contains("x-custom-key: custom-val"));
-
-            let resp_body = r#"{"jsonrpc":"2.0","id":1,"result":true}"#;
-            let http_resp = format!(
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nMcp-Session-Id: session-xyz\r\nContent-Length: {}\r\n\r\n{}",
-                resp_body.len(),
-                resp_body
+        let (listener, url) = loopback().await;
+        let server = tokio::spawn(async move {
+            let response = json_ok(
+                "Mcp-Session-Id: session-xyz\r\n",
+                r#"{"jsonrpc":"2.0","id":1,"result":true}"#,
             );
-            socket.write_all(http_resp.as_bytes()).await.unwrap();
-
-            let (mut socket2, _) = listener.accept().await.unwrap();
-            let n2 = socket2.read(&mut buf).await.unwrap();
-            let req_str2 = String::from_utf8_lossy(&buf[..n2]);
-            assert!(req_str2.contains("mcp-session-id: session-xyz"));
-            socket2.write_all(http_resp.as_bytes()).await.unwrap();
+            let first = answer_raw(&listener, &response).await;
+            let second = answer_raw(&listener, &response).await;
+            (first, second)
         });
 
-        let mut headers = BTreeMap::new();
-        headers.insert("X-Custom-Key".to_string(), "custom-val".to_string());
-        let transport = McpTransport::new_http(url, McpTransportKind::StreamableHttp, headers, None, None);
+        let headers = BTreeMap::from([("X-Custom-Key".to_string(), "custom-val".to_string())]);
+        let transport = transport(url, headers);
         let res1 = transport.request("init", None).await.unwrap();
         assert_eq!(res1, serde_json::json!(true));
         let res2 = transport.request("next", None).await.unwrap();
         assert_eq!(res2, serde_json::json!(true));
+
+        let (first, second) = server.await.unwrap();
+        assert!(first.contains("x-custom-key: custom-val"));
+        assert!(second.contains("mcp-session-id: session-xyz"));
     }
 
     #[tokio::test]
     async fn test_http_transport_error_status_and_auth() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let url = format!("http://{addr}/mcp");
-
+        let (listener, url) = loopback().await;
         tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 1024];
-            let _ = socket.read(&mut buf).await.unwrap();
-            let http_resp = "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nWWW-Authenticate: Bearer error=\"invalid_token\"\r\nContent-Length: 0\r\n\r\n";
-            socket.write_all(http_resp.as_bytes()).await.unwrap();
-
-            let (mut socket2, _) = listener.accept().await.unwrap();
-            let _ = socket2.read(&mut buf).await.unwrap();
+            let unauthorized = "HTTP/1.1 401 Unauthorized\r\nConnection: close\r\nWWW-Authenticate: Bearer error=\"invalid_token\"\r\nContent-Length: 0\r\n\r\n";
+            answer_raw(&listener, unauthorized).await;
             let err_body = "server crashed";
-            let http_resp2 = format!(
-                "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
-                err_body.len(),
-                err_body
+            let server_error = format!(
+                "HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{err_body}",
+                err_body.len()
             );
-            socket2.write_all(http_resp2.as_bytes()).await.unwrap();
-
-            let (mut socket3, _) = listener.accept().await.unwrap();
-            let _ = socket3.read(&mut buf).await.unwrap();
+            answer_raw(&listener, &server_error).await;
             let rpc_err = r#"{"jsonrpc":"2.0","id":1,"error":{"code":-32600,"message":"Bad request"}}"#;
-            let http_resp3 = format!(
-                "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
-                rpc_err.len(),
-                rpc_err
-            );
-            socket3.write_all(http_resp3.as_bytes()).await.unwrap();
+            answer_raw(&listener, &json_ok("", rpc_err)).await;
         });
 
-        let transport = McpTransport::new_http(url, McpTransportKind::StreamableHttp, BTreeMap::new(), None, None);
+        let transport = transport(url, BTreeMap::new());
         let auth_err = transport.request("ping", None).await.unwrap_err();
         assert!(auth_err.to_string().contains("Unauthorized"));
 
@@ -546,6 +493,21 @@ mod tests {
         let request = crate::mcp::test_server::read_request(&mut socket).await.unwrap();
         socket.write_all(response.as_bytes()).await.unwrap();
         request
+    }
+
+    async fn answer_raw(listener: &TcpListener, response: &str) -> String {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = vec![0u8; 4096];
+        let n = socket.read(&mut buf).await.unwrap();
+        socket.write_all(response.as_bytes()).await.unwrap();
+        String::from_utf8_lossy(&buf[..n]).to_string()
+    }
+
+    fn json_ok(headers: &str, body: &str) -> String {
+        format!(
+            "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: application/json\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
     }
 
     fn transport(url: String, headers: BTreeMap<String, String>) -> Arc<McpTransport> {
@@ -655,10 +617,7 @@ mod tests {
             let accepted =
                 "HTTP/1.1 202 Accepted\r\nConnection: close\r\nMcp-Session-Id: s-42\r\nContent-Length: 0\r\n\r\n";
             answer_once(&listener, accepted).await;
-            let (mut socket, _) = listener.accept().await.unwrap();
-            let mut buf = vec![0u8; 4096];
-            let n = socket.read(&mut buf).await.unwrap();
-            String::from_utf8_lossy(&buf[..n]).to_string()
+            answer_raw(&listener, ACCEPTED).await
         });
         let transport = transport(url, BTreeMap::new());
 

@@ -3,9 +3,10 @@ use std::task::Poll;
 use tokio::sync::mpsc;
 
 use crate::repl::ReplSession;
+use crate::repl::input_reader::PausedInput;
 pub(crate) use crate::repl::input_reader::TerminalInputReader;
 use crate::repl::interactive::{CompletionSet, InteractiveHistory};
-use crate::ui::interactive::{QueuedMessage, TerminalController, UiEvent};
+use crate::ui::interactive::{QueuedMessage, TerminalBackend, TerminalController, UiEvent};
 
 pub struct LiveIo<'a, B: crate::ui::interactive::TerminalBackend = crate::ui::interactive::CrosstermBackend> {
     pub controller: &'a mut TerminalController<B>,
@@ -40,17 +41,33 @@ pub(crate) async fn next_frame_or_ui(
     .await
 }
 
-impl<'a, B: crate::ui::interactive::TerminalBackend> LiveIo<'a, B> {
+pub(crate) fn suspend_terminal<'i, B: TerminalBackend>(
+    input: &'i mut TerminalInputReader,
+    controller: &mut TerminalController<B>,
+) -> crate::error::Result<PausedInput<'i>> {
+    let mut paused = input.pause()?;
+    paused.drain();
+    controller.suspend()?;
+    Ok(paused)
+}
+
+pub(crate) fn resume_terminal<'i, B: TerminalBackend>(
+    controller: &mut TerminalController<B>,
+    paused: PausedInput<'i>,
+    resume_input: impl FnOnce(PausedInput<'i>) -> std::io::Result<()>,
+) -> crate::error::Result<()> {
+    let controller_res = controller.resume();
+    let input_res = resume_input(paused);
+    controller_res?;
+    input_res?;
+    Ok(())
+}
+
+impl<'a, B: TerminalBackend> LiveIo<'a, B> {
     pub fn suspend_for<R, F: FnOnce() -> R>(&mut self, action: F) -> crate::error::Result<R> {
-        let mut paused = self.input.pause()?;
-        paused.drain();
-        self.controller.suspend()?;
+        let paused = suspend_terminal(self.input, self.controller)?;
         let result = action();
-        let controller_res = self.controller.resume();
-        let input_res = paused.resume();
-        self.input.drain();
-        controller_res?;
-        input_res?;
+        resume_terminal(self.controller, paused, PausedInput::resume_and_drain)?;
         Ok(result)
     }
 
@@ -58,15 +75,9 @@ impl<'a, B: crate::ui::interactive::TerminalBackend> LiveIo<'a, B> {
         &mut self,
         action: F,
     ) -> crate::error::Result<R> {
-        let mut paused = self.input.pause()?;
-        paused.drain();
-        self.controller.suspend()?;
+        let paused = suspend_terminal(self.input, self.controller)?;
         let result = action().await;
-        let controller_res = self.controller.resume();
-        let input_res = paused.resume();
-        self.input.drain();
-        controller_res?;
-        input_res?;
+        resume_terminal(self.controller, paused, PausedInput::resume_and_drain)?;
         Ok(result)
     }
 }

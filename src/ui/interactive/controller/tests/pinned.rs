@@ -100,11 +100,16 @@ fn output_filling_the_screen_scrolls_with_the_region_directly_under_it() {
     assert_pinned(&controller, &rows_of(0..40));
 }
 
-#[test]
-fn a_menu_closing_over_a_full_screen_brings_back_the_rows_it_covered() {
+fn full_screen_under_a_menu() -> TerminalController<ScreenBackend> {
     let mut controller = pinned(70, 20);
     print_lines(&mut controller, 0..40);
     open_menu(&mut controller, 8);
+    controller
+}
+
+#[test]
+fn a_menu_closing_over_a_full_screen_brings_back_the_rows_it_covered() {
+    let mut controller = full_screen_under_a_menu();
     assert_pinned(&controller, &rows_of(0..40));
     close_menu(&mut controller);
     assert_pinned(&controller, &rows_of(0..40));
@@ -112,9 +117,7 @@ fn a_menu_closing_over_a_full_screen_brings_back_the_rows_it_covered() {
 
 #[test]
 fn output_after_a_menu_closed_continues_directly_under_the_rows() {
-    let mut controller = pinned(70, 20);
-    print_lines(&mut controller, 0..40);
-    open_menu(&mut controller, 8);
+    let mut controller = full_screen_under_a_menu();
     close_menu(&mut controller);
     print_lines(&mut controller, 40..43);
     assert_pinned(&controller, &rows_of(0..43));

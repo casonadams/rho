@@ -6,7 +6,8 @@ use super::path::abbreviate_home;
 use super::text::{fit_right_aligned, sanitize_status_text, truncate_to_width};
 use crate::ui::block::visible_width;
 use crate::ui::interactive::Activity;
-use rho_harness_core::config::StatusBarPreset;
+use rho_harness_core::config::{StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId};
+use rho_test_support::assert_mentions;
 use std::path::Path;
 use test_case::test_case;
 
@@ -123,28 +124,24 @@ fn format_footer_lines_returns_two_lines() {
     assert_eq!(lines.len(), 2);
 }
 
-#[test]
-fn top_line_prefers_ephemeral_message_over_quota() {
+#[test_case(Some("/Users/alice/project"), Some("Model: gpt-4o (openai)"), "Model: gpt-4o (openai)", &["5h: 80%"]; "message wins over quota")]
+#[test_case(Some("/work"), None, "5h: 80%", &[]; "quota returns after the message clears")]
+#[test_case(None, Some("   "), "5h: 80%", &[]; "blank message falls back to quota")]
+fn top_line_status_slot_shows_message_else_quota(
+    cwd: Option<&str>,
+    message: Option<&str>,
+    ends_with: &str,
+    absent: &[&str],
+) {
     let footer = FooterState {
         activity: Activity::Idle,
-        cwd: Some("/Users/alice/project".into()),
+        cwd: cwd.map(Into::into),
         quota: Some("5h: 80%".into()),
         ..FooterState::default()
     };
-    let line = format_top_line(&footer, 80, Some("Model: gpt-4o (openai)"));
-    assert!(line.ends_with("Model: gpt-4o (openai)"));
-    assert!(!line.contains("5h: 80%"));
-}
-
-#[test]
-fn top_line_returns_to_quota_after_message_clears() {
-    let footer = FooterState {
-        activity: Activity::Idle,
-        cwd: Some("/work".into()),
-        quota: Some("5h: 80%".into()),
-        ..FooterState::default()
-    };
-    assert!(format_top_line(&footer, 80, None).ends_with("5h: 80%"));
+    let line = format_top_line(&footer, 80, message);
+    assert!(line.ends_with(ends_with), "{line:?}");
+    assert_mentions(&line, &[], absent);
 }
 
 #[test]
@@ -156,16 +153,6 @@ fn ephemeral_message_flattens_newlines_to_single_slot() {
     let line = format_top_line(&footer, 80, Some("Steering queued\nat tool boundary"));
     assert!(line.contains("Steering queued at tool boundary"));
     assert!(!line.contains('\n'));
-}
-
-#[test]
-fn blank_message_falls_back_to_persistent_status() {
-    let footer = FooterState {
-        activity: Activity::Idle,
-        quota: Some("5h: 80%".into()),
-        ..FooterState::default()
-    };
-    assert!(format_top_line(&footer, 80, Some("   ")).ends_with("5h: 80%"));
 }
 
 #[test]
@@ -228,6 +215,30 @@ async fn get_git_branch_async_reads_head_without_blocking_worker() {
     assert_eq!(branch.as_deref(), Some("feature/async"));
 }
 
+fn custom_ascii_status_bar(left: Vec<StatusBarSegmentId>, right: Vec<StatusBarSegmentId>) -> StatusBarConfig {
+    StatusBarConfig {
+        preset: Some(StatusBarPreset::Custom),
+        icons: Some(StatusBarIconMode::Ascii),
+        transparent: Some(true),
+        left: Some(left),
+        right: Some(right),
+        ..StatusBarConfig::default()
+    }
+}
+
+fn host_session_cost_context_footer() -> FooterState {
+    FooterState {
+        status_bar_config: Some(StatusBarConfig {
+            separator: Some(rho_harness_core::config::StatusBarSeparator::Pipe),
+            ..custom_ascii_status_bar(
+                vec![StatusBarSegmentId::Hostname, StatusBarSegmentId::Session],
+                vec![StatusBarSegmentId::Cost, StatusBarSegmentId::ContextPct],
+            )
+        }),
+        ..rich_segmented_footer()
+    }
+}
+
 fn rich_segmented_footer() -> FooterState {
     FooterState {
         activity: Activity::Idle,
@@ -261,8 +272,6 @@ fn rich_segmented_footer() -> FooterState {
 
 #[test]
 fn default_status_bar_config_matches_legacy_two_line_footer() {
-    use rho_harness_core::config::{StatusBarConfig, StatusBarPreset};
-
     let base = sample_stats_footer();
     let legacy = format_footer_lines(&base, 80, Some("Saved"));
 
@@ -283,7 +292,7 @@ fn default_status_bar_config_matches_legacy_two_line_footer() {
 #[test_case(StatusBarPreset::Ascii, &["git:main", "tok:2.0k", "$0.025", "42.0%"]; "ascii")]
 fn presets_render_single_line_with_expected_segments(preset: StatusBarPreset, needles: &[&str]) {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{PathSegmentOptions, StatusBarConfig, StatusBarSegmentOptions};
+    use rho_harness_core::config::{PathSegmentOptions, StatusBarSegmentOptions};
 
     let footer = FooterState {
         status_bar_config: Some(StatusBarConfig {
@@ -303,29 +312,14 @@ fn presets_render_single_line_with_expected_segments(preset: StatusBarPreset, ne
     assert_eq!(lines.len(), 1);
     assert!(visible_width(&lines[0]) <= 200);
     let plain = strip_ansi(&lines[0]);
-    for needle in needles {
-        assert!(plain.contains(needle), "missing {needle:?} in {plain:?}");
-    }
+    assert_mentions(&plain, needles, &[]);
 }
 
 #[test]
 fn custom_ordered_segments_and_separators() {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{
-        StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId, StatusBarSeparator,
-    };
 
-    let mut footer = rich_segmented_footer();
-    footer.status_bar_config = Some(StatusBarConfig {
-        preset: Some(StatusBarPreset::Custom),
-        separator: Some(StatusBarSeparator::Pipe),
-        icons: Some(StatusBarIconMode::Ascii),
-        transparent: Some(true),
-        left: Some(vec![StatusBarSegmentId::Hostname, StatusBarSegmentId::Session]),
-        right: Some(vec![StatusBarSegmentId::Cost, StatusBarSegmentId::ContextPct]),
-        ..StatusBarConfig::default()
-    });
-    let lines = format_footer_lines(&footer, 80, None);
+    let lines = format_footer_lines(&host_session_cost_context_footer(), 80, None);
     let plain = strip_ansi(&lines[0]);
     assert!(plain.contains("workstation │ 12345678"));
     assert!(plain.contains("$0.025 │ 42.0%"));
@@ -336,7 +330,7 @@ fn custom_ordered_segments_and_separators() {
 fn separators_and_transparent_mode_behavior() {
     use super::format_footer_lines_with_theme;
     use anstyle::{Color, RgbColor, Style};
-    use rho_harness_core::config::{ContextLineMode, StatusBarConfig, StatusBarPreset, StatusBarSeparator};
+    use rho_harness_core::config::{ContextLineMode, StatusBarSeparator};
 
     let mut footer = rich_segmented_footer();
     let theme = crate::ui::theme::Theme {
@@ -382,7 +376,6 @@ fn git_dirty_counts_and_porcelain_parsing() {
     use super::super::GitStatusCounts;
     use super::path::parse_git_status_porcelain;
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId};
 
     let porcelain = "M  staged.rs\n M unstaged.rs\nMM both.rs\n?? untracked.txt\n";
     let counts = parse_git_status_porcelain(porcelain);
@@ -398,14 +391,7 @@ fn git_dirty_counts_and_porcelain_parsing() {
 
     let mut footer = rich_segmented_footer();
     footer.git_status = Some(counts);
-    footer.status_bar_config = Some(StatusBarConfig {
-        preset: Some(StatusBarPreset::Custom),
-        icons: Some(StatusBarIconMode::Ascii),
-        transparent: Some(true),
-        left: Some(vec![StatusBarSegmentId::Git]),
-        right: Some(vec![]),
-        ..StatusBarConfig::default()
-    });
+    footer.status_bar_config = Some(custom_ascii_status_bar(vec![StatusBarSegmentId::Git], vec![]));
     let dirty_line = &format_footer_lines(&footer, 80, None)[0];
     assert!(dirty_line.contains("\x1b[33m"));
     assert!(strip_ansi(dirty_line).contains("git:main +2 *2 ?1"));
@@ -419,20 +405,8 @@ fn git_dirty_counts_and_porcelain_parsing() {
 #[test]
 fn progressive_disclosure_drops_whole_segments_before_truncating() {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{
-        StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId, StatusBarSeparator,
-    };
 
-    let mut footer = rich_segmented_footer();
-    footer.status_bar_config = Some(StatusBarConfig {
-        preset: Some(StatusBarPreset::Custom),
-        separator: Some(StatusBarSeparator::Pipe),
-        icons: Some(StatusBarIconMode::Ascii),
-        transparent: Some(true),
-        left: Some(vec![StatusBarSegmentId::Hostname, StatusBarSegmentId::Session]),
-        right: Some(vec![StatusBarSegmentId::Cost, StatusBarSegmentId::ContextPct]),
-        ..StatusBarConfig::default()
-    });
+    let footer = host_session_cost_context_footer();
 
     // At width 34, "workstation │ 12345678" (22) + gap (1) + "$0.025 │ 42.0%" (12) = 35 > 34,
     // so tail right segment (42.0%) is dropped whole, keeping "$0.025" intact!
@@ -448,19 +422,11 @@ fn progressive_disclosure_drops_whole_segments_before_truncating() {
 #[test]
 fn model_compact_thinking_and_short_name_and_system_message() {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{
-        ModelSegmentOptions, StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId,
-        StatusBarSegmentOptions,
-    };
+    use rho_harness_core::config::{ModelSegmentOptions, StatusBarSegmentOptions};
 
     let mut footer = rich_segmented_footer();
     footer.status_bar_config = Some(StatusBarConfig {
-        preset: Some(StatusBarPreset::Custom),
-        icons: Some(StatusBarIconMode::Ascii),
-        transparent: Some(true),
         compact_thinking_level: Some(true),
-        left: Some(vec![StatusBarSegmentId::Model]),
-        right: Some(vec![]),
         segment_options: Some(StatusBarSegmentOptions {
             model: Some(ModelSegmentOptions {
                 show_thinking_level: Some(true),
@@ -469,7 +435,7 @@ fn model_compact_thinking_and_short_name_and_system_message() {
             }),
             ..StatusBarSegmentOptions::default()
         }),
-        ..StatusBarConfig::default()
+        ..custom_ascii_status_bar(vec![StatusBarSegmentId::Model], vec![])
     });
     let lines = format_footer_lines(&footer, 80, Some("Model updated"));
     assert_eq!(lines.len(), 2);
@@ -484,10 +450,7 @@ fn pr_segment_dot_separator_and_model_alias_names() {
     use super::super::GitPrInfo;
     use super::path::{is_default_branch, parse_gh_pr_json, parse_github_repo};
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{
-        ModelSegmentOptions, StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId,
-        StatusBarSegmentOptions, StatusBarSeparator,
-    };
+    use rho_harness_core::config::{ModelSegmentOptions, StatusBarSegmentOptions, StatusBarSeparator};
 
     assert!(is_default_branch("main"));
     assert!(is_default_branch("master"));
@@ -553,7 +516,7 @@ fn pr_segment_dot_separator_and_model_alias_names() {
 
 #[test]
 fn option_only_status_bar_activates_segmented_mode() {
-    use rho_harness_core::config::{ModelSegmentOptions, StatusBarConfig, StatusBarSegmentOptions};
+    use rho_harness_core::config::{ModelSegmentOptions, StatusBarSegmentOptions};
     use std::collections::BTreeMap;
 
     let mut names = BTreeMap::new();
@@ -579,10 +542,7 @@ fn option_only_status_bar_activates_segmented_mode() {
 #[test]
 fn segments_sanitize_newlines_retain_fitting_right_and_distinguish_powerline() {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{
-        PathSegmentOptions, StatusBarConfig, StatusBarIconMode, StatusBarPreset, StatusBarSegmentId,
-        StatusBarSegmentOptions, StatusBarSeparator,
-    };
+    use rho_harness_core::config::{PathSegmentOptions, StatusBarSegmentOptions, StatusBarSeparator};
 
     let mut footer = rich_segmented_footer();
     footer.cwd = Some("/tmp/bad\ndir".into());

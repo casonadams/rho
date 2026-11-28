@@ -28,15 +28,13 @@ impl SessionUsageTotals {
     }
 
     pub fn add_usage(&mut self, usage: &StructuralUsage) {
-        self.total_input = self.total_input.saturating_add(usage.input_tokens);
-        self.total_output = self.total_output.saturating_add(usage.output_tokens);
-        self.total_cache_read = self
-            .total_cache_read
-            .saturating_add(usage.cached_input_tokens.unwrap_or(0));
-        self.total_cache_write = self
-            .total_cache_write
-            .saturating_add(usage.cache_creation_input_tokens.unwrap_or(0));
-        self.total_reasoning = self.total_reasoning.saturating_add(usage.reasoning_tokens.unwrap_or(0));
+        self.add_totals(&Self {
+            total_input: usage.input_tokens,
+            total_output: usage.output_tokens,
+            total_cache_read: usage.cached_input_tokens.unwrap_or(0),
+            total_cache_write: usage.cache_creation_input_tokens.unwrap_or(0),
+            total_reasoning: usage.reasoning_tokens.unwrap_or(0),
+        });
     }
 
     pub fn add_totals(&mut self, other: &Self) {

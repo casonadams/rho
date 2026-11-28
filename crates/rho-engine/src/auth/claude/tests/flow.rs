@@ -49,28 +49,18 @@ fn test_build_authorize_url() {
     }
 }
 
-#[test]
-fn test_parse_auth_code_and_state_query_params() {
-    let input = "https://platform.claude.com/oauth/code/callback?code=abc-123&state=xyz-789";
+#[test_case(
+    "https://platform.claude.com/oauth/code/callback?code=abc-123&state=xyz-789",
+    "abc-123",
+    Some("xyz-789");
+    "query params"
+)]
+#[test_case("auth_code_value#state_token_value", "auth_code_value", Some("state_token_value"); "fragment")]
+#[test_case("  simple_auth_code  ", "simple_auth_code", None; "plain code")]
+fn test_parse_auth_code_and_state(input: &str, expected_code: &str, expected_state: Option<&str>) {
     let (code, state) = parse_auth_code_and_state(input);
-    assert_eq!(code, "abc-123");
-    assert_eq!(state.as_deref(), Some("xyz-789"));
-}
-
-#[test]
-fn test_parse_auth_code_and_state_fragment() {
-    let input = "auth_code_value#state_token_value";
-    let (code, state) = parse_auth_code_and_state(input);
-    assert_eq!(code, "auth_code_value");
-    assert_eq!(state.as_deref(), Some("state_token_value"));
-}
-
-#[test]
-fn test_parse_auth_code_and_state_plain_code() {
-    let input = "  simple_auth_code  ";
-    let (code, state) = parse_auth_code_and_state(input);
-    assert_eq!(code, "simple_auth_code");
-    assert_eq!(state, None);
+    assert_eq!(code, expected_code);
+    assert_eq!(state.as_deref(), expected_state);
 }
 
 #[test]
@@ -86,50 +76,32 @@ fn test_parse_auth_code_and_state_query_params_extra_and_missing() {
     assert_eq!(state, None);
 }
 
-#[tokio::test]
-async fn test_acquire_auth_code_success_with_state() {
-    let callbacks = MockCallbacks {
-        prompt_response: "auth_code_123#state_xyz".to_string(),
+fn prompting(response: &str) -> MockCallbacks {
+    MockCallbacks {
+        prompt_response: response.to_string(),
         select_response: None,
-    };
-    let (code, redirect_uri) = acquire_auth_code(&callbacks, "challenge", "state_xyz").await.unwrap();
-    assert_eq!(code, "auth_code_123");
+    }
+}
+
+#[test_case("auth_code_123#state_xyz", "auth_code_123"; "with state")]
+#[test_case("just_the_code", "just_the_code"; "plain code")]
+#[tokio::test]
+async fn test_acquire_auth_code_success(response: &str, expected_code: &str) {
+    let (code, redirect_uri) = acquire_auth_code(&prompting(response), "challenge", "state_xyz")
+        .await
+        .unwrap();
+    assert_eq!(code, expected_code);
     assert_eq!(redirect_uri, REDIRECT_URI);
 }
 
+#[test_case("   ", "state_xyz", "cannot be empty"; "empty code")]
+#[test_case("code_123#wrong_state", "expected_state", "OAuth state mismatch"; "state mismatch")]
 #[tokio::test]
-async fn test_acquire_auth_code_success_plain_code() {
-    let callbacks = MockCallbacks {
-        prompt_response: "just_the_code".to_string(),
-        select_response: None,
-    };
-    let (code, redirect_uri) = acquire_auth_code(&callbacks, "challenge", "state_xyz").await.unwrap();
-    assert_eq!(code, "just_the_code");
-    assert_eq!(redirect_uri, REDIRECT_URI);
-}
-
-#[tokio::test]
-async fn test_acquire_auth_code_empty_code_error() {
-    let callbacks = MockCallbacks {
-        prompt_response: "   ".to_string(),
-        select_response: None,
-    };
-    let err = acquire_auth_code(&callbacks, "challenge", "state_xyz")
+async fn test_acquire_auth_code_error(response: &str, state: &str, expected: &str) {
+    let err = acquire_auth_code(&prompting(response), "challenge", state)
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("cannot be empty"));
-}
-
-#[tokio::test]
-async fn test_acquire_auth_code_state_mismatch_error() {
-    let callbacks = MockCallbacks {
-        prompt_response: "code_123#wrong_state".to_string(),
-        select_response: None,
-    };
-    let err = acquire_auth_code(&callbacks, "challenge", "expected_state")
-        .await
-        .unwrap_err();
-    assert!(err.to_string().contains("OAuth state mismatch"));
+    assert!(err.to_string().contains(expected), "{err}");
 }
 
 #[tokio::test]
@@ -159,28 +131,14 @@ async fn exchange_refresh_token_keeps_account_and_previous_refresh_when_not_rota
     body: &str,
     expected_refresh: &str,
 ) {
-    let token_url = crate::test_support::serve_http(vec![("200 OK", body.to_string())]).await;
-    let account = crate::auth::oauth::OAuthAccount {
-        id: Some("acct-1".to_string()),
-        email: Some("dev@example.com".to_string()),
-    };
-    let cred = exchange_refresh_token(&token_url, "sk-ant-ort-1".to_string(), account)
-        .await
-        .unwrap();
-    let StoredCredential::OAuth {
-        access_token,
-        refresh_token,
-        account_id,
-        account_email,
-        ..
-    } = cred
-    else {
-        panic!("expected OAuth credential");
-    };
-    assert_eq!(access_token, "sk-ant-oat-2");
-    assert_eq!(refresh_token.as_deref(), Some(expected_refresh));
-    assert_eq!(account_id.as_deref(), Some("acct-1"));
-    assert_eq!(account_email.as_deref(), Some("dev@example.com"));
+    crate::test_support::assert_refresh_keeps_account(
+        body,
+        "sk-ant-ort-1",
+        "sk-ant-oat-2",
+        expected_refresh,
+        exchange_refresh_token,
+    )
+    .await;
 }
 
 #[tokio::test]

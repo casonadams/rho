@@ -74,6 +74,7 @@ pub fn format_cache_hit(usage: &StructuralUsage) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn consumed_context_counts_uncached_cached_and_written_input() {
@@ -89,46 +90,18 @@ mod tests {
         assert_eq!(consumed_context_tokens(&usage), 50_000);
     }
 
-    #[test]
-    fn test_cache_hit_rate_normal_ratio() {
+    #[test_case(3_000, 15_000, 83.333, Some("cache hit: 83.3%"); "normal ratio")]
+    #[test_case(0, 10_000, 100.0, Some("cache hit: 100%"); "100 percent")]
+    #[test_case(5_000, 0, 0.0, None; "0 percent")]
+    fn test_cache_hit_rate(input_tokens: u64, cached: u64, expected_rate: f64, shown: Option<&str>) {
         let usage = StructuralUsage {
-            input_tokens: 3_000,
-            output_tokens: 500,
-            total_tokens: 18_500,
-            cached_input_tokens: Some(15_000),
+            input_tokens,
+            cached_input_tokens: Some(cached),
             ..Default::default()
         };
         let rate = usage.cache_hit_rate().unwrap();
-        assert!((rate - 83.333).abs() < 0.01);
-        assert_eq!(format_cache_hit(&usage), Some("cache hit: 83.3%".to_string()));
-    }
-
-    #[test]
-    fn test_cache_hit_rate_100_percent() {
-        let usage = StructuralUsage {
-            input_tokens: 0,
-            output_tokens: 200,
-            total_tokens: 10_200,
-            cached_input_tokens: Some(10_000),
-            ..Default::default()
-        };
-        let rate = usage.cache_hit_rate().unwrap();
-        assert_eq!(rate, 100.0);
-        assert_eq!(format_cache_hit(&usage), Some("cache hit: 100%".to_string()));
-    }
-
-    #[test]
-    fn test_cache_hit_rate_0_percent() {
-        let usage = StructuralUsage {
-            input_tokens: 5_000,
-            output_tokens: 100,
-            total_tokens: 5_100,
-            cached_input_tokens: Some(0),
-            ..Default::default()
-        };
-        let rate = usage.cache_hit_rate().unwrap();
-        assert_eq!(rate, 0.0);
-        assert_eq!(format_cache_hit(&usage), None);
+        assert_eq!((rate * 1000.0).round() / 1000.0, expected_rate);
+        assert_eq!(format_cache_hit(&usage).as_deref(), shown);
     }
 
     #[test]

@@ -92,9 +92,9 @@ pub fn find_repo_root(base: &Path) -> Option<PathBuf> {
 
 fn load_ancestry_instructions(dirs: &[PathBuf], files: &mut Vec<(String, String)>, seen: &mut HashSet<PathBuf>) {
     for dir in dirs {
-        load_candidate_instructions(&dir.join(".agents"), files, seen);
-        load_candidate_instructions(&dir.join(".claude"), files, seen);
-        load_candidate_instructions(dir, files, seen);
+        for instruction_dir in instruction_dirs(dir) {
+            load_candidate_instructions(&instruction_dir, files, seen);
+        }
     }
 }
 
@@ -135,7 +135,22 @@ fn load_single_instruction_file(
 
 pub(super) const CANDIDATE_FILES: [&str; 4] = ["AGENTS.md", "CLAUDE.md", "CLAUDE.local.md", ".cursorrules"];
 
-pub(super) fn rules_files(dir: &Path) -> Vec<PathBuf> {
+pub(super) fn instruction_dirs(dir: &Path) -> [PathBuf; 3] {
+    [dir.join(".agents"), dir.join(".claude"), dir.to_path_buf()]
+}
+
+pub(super) fn candidate_files(dir: &Path) -> Vec<PathBuf> {
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    CANDIDATE_FILES
+        .iter()
+        .map(|name| dir.join(name))
+        .chain(rules_files(dir))
+        .collect()
+}
+
+fn rules_files(dir: &Path) -> Vec<PathBuf> {
     let rules_dir = dir.join("rules");
     let Ok(entries) = std::fs::read_dir(&rules_dir) else {
         return Vec::new();
@@ -150,14 +165,7 @@ pub(super) fn rules_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn load_candidate_instructions(dir: &Path, files: &mut Vec<(String, String)>, seen: &mut HashSet<PathBuf>) {
-    if !dir.is_dir() {
-        return;
-    }
-    let candidates = CANDIDATE_FILES
-        .iter()
-        .map(|name| dir.join(name))
-        .chain(rules_files(dir));
-    for file_path in candidates {
+    for file_path in candidate_files(dir) {
         load_single_instruction_file(&file_path, dir, files, seen);
     }
 }

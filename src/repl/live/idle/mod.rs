@@ -138,14 +138,7 @@ pub(crate) fn sync_idle_quota<B: TerminalBackend>(
     batch: &mut LiveBatch,
     engine: &crate::engine::AgentEngine,
 ) -> Result<bool> {
-    let quota = engine.quota_display();
-    if controller.state().footer().quota != quota {
-        controller.state_mut().footer_mut().quota = quota;
-        batch.flush(controller, true)?;
-        Ok(true)
-    } else {
-        Ok(false)
-    }
+    sync_footer_field(controller, batch, engine.quota_display(), |footer| &mut footer.quota)
 }
 
 pub(crate) fn sync_idle_title<B: TerminalBackend>(
@@ -153,14 +146,27 @@ pub(crate) fn sync_idle_title<B: TerminalBackend>(
     batch: &mut LiveBatch,
     engine: &crate::engine::AgentEngine,
 ) -> Result<bool> {
-    let name = engine.session_manager.cached_session_name();
-    if controller.state().footer().session_name != name {
-        controller.state_mut().footer_mut().session_name = name;
-        batch.flush(controller, true)?;
-        Ok(true)
-    } else {
-        Ok(false)
+    sync_footer_field(
+        controller,
+        batch,
+        engine.session_manager.cached_session_name(),
+        |footer| &mut footer.session_name,
+    )
+}
+
+fn sync_footer_field<B: TerminalBackend, T: PartialEq>(
+    controller: &mut TerminalController<B>,
+    batch: &mut LiveBatch,
+    value: T,
+    field: impl FnOnce(&mut crate::ui::interactive::FooterState) -> &mut T,
+) -> Result<bool> {
+    let slot = field(controller.state_mut().footer_mut());
+    if *slot == value {
+        return Ok(false);
     }
+    *slot = value;
+    batch.flush(controller, true)?;
+    Ok(true)
 }
 
 pub(crate) fn sync_idle_pr<B: TerminalBackend>(
@@ -458,9 +464,6 @@ pub(crate) async fn read_idle_input<B: TerminalBackend>(ctx: IdleContext<'_, '_,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::auth::AuthStore;
-    use crate::config::Config;
-    use crate::engine::builder::AgentEngineBuilder;
     use crate::ui::interactive::InteractiveState;
     use crate::ui::interactive::UiEvent;
     use crate::ui::interactive::controller::tests::fake::FakeTerminal;
@@ -474,18 +477,7 @@ mod tests {
         rho_test_support::TestDir,
     ) {
         let temp = rho_test_support::TestDir::new();
-        let config = Config {
-            provider: "antigravity".to_string(),
-            model: "gemini-2.5-pro".to_string(),
-            sessions_dir: temp.join("sessions"),
-            ..Default::default()
-        };
-        let auth_store = AuthStore::default();
-        let engine = AgentEngineBuilder::new(config.clone(), auth_store.clone())
-            .build()
-            .await
-            .unwrap();
-        let session = crate::repl::ReplSession::new(config, auth_store, None);
+        let (session, engine) = crate::repl::built_session_and_engine(&temp, "antigravity", "gemini-2.5-pro").await;
         let (backend, _, shared_width) = FakeTerminal::new(80);
         let controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
         let batch = LiveBatch::new();

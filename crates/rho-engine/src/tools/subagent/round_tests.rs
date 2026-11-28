@@ -579,95 +579,110 @@ async fn an_empty_final_answer_is_salvaged_instead_of_discarding_the_work() {
 }
 
 fn lsp_worktree() -> TestDir {
-    let worktree = TestDir::new();
-    std::fs::write(worktree.join("Cargo.toml"), "").unwrap();
-    std::fs::create_dir(worktree.join("src")).unwrap();
-    std::fs::write(worktree.join("src/lib.rs"), "fn helper() {}\n").unwrap();
-    worktree
+    crate::lsp::test_server::rust_project("fn helper() {}\n")
+}
+
+struct LspRound {
+    worktree: TestDir,
+    manager: Arc<crate::lsp::manager::LspManager>,
+    launcher: Arc<crate::lsp::test_server::FakeLauncher>,
+}
+
+impl LspRound {
+    fn new() -> Self {
+        let worktree = lsp_worktree();
+        let (manager, launcher) =
+            crate::lsp::test_server::fake_manager(&worktree, crate::lsp::test_server::FakeOptions::default());
+        Self {
+            worktree,
+            manager,
+            launcher,
+        }
+    }
+
+    async fn with_running_client() -> Self {
+        let round = Self::new();
+        crate::lsp::manager::register_manager(&round.manager);
+        round
+            .manager
+            .client_for(&round.worktree.join("src/lib.rs"))
+            .await
+            .unwrap();
+        round
+    }
+
+    fn runner(&self, opened: lsp::WorktreeLsp, parent_tools: &[Arc<dyn EngineTool>]) -> SubagentRunner {
+        SubagentRunner::new(
+            Arc::new(TestModel::answering("done")),
+            SubagentRole::Scout,
+            parent_tools,
+            5,
+        )
+        .with_worktree_lsp(Some(opened))
+        .in_worktree(&self.worktree)
+    }
+
+    fn reusing_manager(&self) -> lsp::WorktreeLsp {
+        let manager = self.manager.clone();
+        Arc::new(move |_| manager.clone())
+    }
+
+    fn shutdown_sent(&self) -> bool {
+        self.launcher.received.lock().unwrap().iter().any(|m| m == "shutdown")
+    }
+
+    fn assert_shut_down(&self) {
+        assert!(self.manager.running_clients().is_empty());
+        assert!(self.shutdown_sent());
+        assert!(!crate::lsp::manager::is_registered(&self.worktree));
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn finished_worktree_round_shuts_down_the_worktree_language_servers() {
-    use crate::lsp::manager::{is_registered, register_manager};
-    use crate::lsp::test_server::{FakeOptions, fake_manager};
-    let worktree = lsp_worktree();
-    let (manager, launcher) = fake_manager(&worktree, FakeOptions::default());
+    let round = LspRound::new();
     let opened: lsp::WorktreeLsp = {
-        let manager = manager.clone();
+        let manager = round.manager.clone();
         Arc::new(move |_| {
-            register_manager(&manager);
+            crate::lsp::manager::register_manager(&manager);
             manager.clone()
         })
     };
-    let parent_lsp: Arc<dyn EngineTool> = Arc::new(crate::tools::lsp::LspTool::new(&worktree, manager.clone()));
-    let runner = SubagentRunner::new(
-        Arc::new(TestModel::answering("done")),
-        SubagentRole::Scout,
-        &[parent_lsp],
-        5,
-    )
-    .with_worktree_lsp(Some(opened))
-    .in_worktree(&worktree);
+    let parent_lsp: Arc<dyn EngineTool> =
+        Arc::new(crate::tools::lsp::LspTool::new(&round.worktree, round.manager.clone()));
+    let runner = round.runner(opened, &[parent_lsp]);
     let lsp = runner.tool("lsp").unwrap();
     lsp.execute(json!({"action": "symbols", "path": "src/lib.rs"}))
         .await
         .unwrap();
-    assert_eq!(manager.running_clients().len(), 1);
-    assert!(is_registered(&worktree));
+    assert_eq!(round.manager.running_clients().len(), 1);
+    assert!(crate::lsp::manager::is_registered(&round.worktree));
 
     runner.worktree_lsp_guard().close().await;
 
-    assert!(manager.running_clients().is_empty());
-    assert!(launcher.received.lock().unwrap().iter().any(|m| m == "shutdown"));
-    assert!(!is_registered(&worktree));
+    round.assert_shut_down();
 }
 
 #[tokio::test(start_paused = true)]
 async fn dropping_the_guard_of_an_aborted_round_still_shuts_the_worktree_language_servers_down() {
-    use crate::lsp::manager::{is_registered, register_manager};
-    use crate::lsp::test_server::{FakeOptions, fake_manager};
-    let worktree = lsp_worktree();
-    let (manager, launcher) = fake_manager(&worktree, FakeOptions::default());
-    register_manager(&manager);
-    manager.client_for(&worktree.join("src/lib.rs")).await.unwrap();
-    let opened: lsp::WorktreeLsp = {
-        let manager = manager.clone();
-        Arc::new(move |_| manager.clone())
-    };
-    let runner = SubagentRunner::new(Arc::new(TestModel::answering("done")), SubagentRole::Scout, &[], 5)
-        .with_worktree_lsp(Some(opened))
-        .in_worktree(&worktree);
-    assert_eq!(manager.running_clients().len(), 1);
+    let round = LspRound::with_running_client().await;
+    let runner = round.runner(round.reusing_manager(), &[]);
+    assert_eq!(round.manager.running_clients().len(), 1);
 
     drop(runner.worktree_lsp_guard());
     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
 
-    assert!(manager.running_clients().is_empty());
-    assert!(launcher.received.lock().unwrap().iter().any(|m| m == "shutdown"));
-    assert!(!is_registered(&worktree));
+    round.assert_shut_down();
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_cancelled_round_does_not_wait_for_the_language_servers_to_shut_down() {
-    use crate::lsp::manager::{is_registered, register_manager};
-    use crate::lsp::test_server::{FakeOptions, fake_manager};
-    let worktree = lsp_worktree();
-    let (manager, launcher) = fake_manager(&worktree, FakeOptions::default());
-    register_manager(&manager);
-    manager.client_for(&worktree.join("src/lib.rs")).await.unwrap();
-    let opened: lsp::WorktreeLsp = {
-        let manager = manager.clone();
-        Arc::new(move |_| manager.clone())
-    };
-    let runner = SubagentRunner::new(Arc::new(TestModel::answering("done")), SubagentRole::Scout, &[], 5)
-        .with_worktree_lsp(Some(opened))
-        .in_worktree(&worktree);
+    let round = LspRound::with_running_client().await;
+    let runner = round.runner(round.reusing_manager(), &[]);
 
     runner.worktree_lsp_guard().close_unless_cancelled(true).await;
-    assert!(!launcher.received.lock().unwrap().iter().any(|m| m == "shutdown"));
+    assert!(!round.shutdown_sent());
 
     tokio::time::sleep(std::time::Duration::from_millis(1)).await;
-    assert!(manager.running_clients().is_empty());
-    assert!(launcher.received.lock().unwrap().iter().any(|m| m == "shutdown"));
-    assert!(!is_registered(&worktree));
+    round.assert_shut_down();
 }

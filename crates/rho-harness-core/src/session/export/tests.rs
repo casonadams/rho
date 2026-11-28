@@ -1,6 +1,7 @@
 use super::*;
-use crate::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction, ToolResult, UserContent};
+use crate::model::{ChatMessage, ToolResult, UserContent};
 use crate::session::tree::{SessionTree, TreeNodeData, TreeNodeKind};
+use crate::test_support::{assistant_with, tool_call};
 use chrono::Utc;
 use test_case::test_case;
 
@@ -11,13 +12,7 @@ fn sample_tool_node() -> TreeNodeData {
         timestamp: Utc::now(),
         kind: TreeNodeKind::AssistantTurn,
         messages: vec![
-            ChatMessage::Assistant {
-                id: None,
-                content: vec![AssistantContent::ToolCall(ToolCall::new(
-                    "call-1",
-                    ToolFunction::new("bash", serde_json::json!({"command": "ls"})),
-                ))],
-            },
+            assistant_with(vec![tool_call("call-1", "bash", serde_json::json!({"command": "ls"}))]),
             ChatMessage::User {
                 content: vec![UserContent::ToolResult(ToolResult::new(
                     "call-1",
@@ -31,22 +26,27 @@ fn sample_tool_node() -> TreeNodeData {
     }
 }
 
-fn tree_with_conversation() -> SessionTree {
+fn tree_with_root_turn(messages: Vec<ChatMessage>) -> SessionTree {
     let mut tree = SessionTree::new();
-    tree.set_session_name("export demo".to_string());
     tree.set_active_leaf(Some("leaf-1".to_string()));
     tree.add_node(TreeNodeData {
         id: "node-1".to_string(),
         parent_id: None,
         timestamp: Utc::now(),
         kind: TreeNodeKind::UserTurn,
-        messages: vec![
-            ChatMessage::user("what is <html> & \"quotes\"?"),
-            ChatMessage::assistant("it is escaped"),
-        ],
+        messages,
         label: None,
         metadata: None,
     });
+    tree
+}
+
+fn tree_with_conversation() -> SessionTree {
+    let mut tree = tree_with_root_turn(vec![
+        ChatMessage::user("what is <html> & \"quotes\"?"),
+        ChatMessage::assistant("it is escaped"),
+    ]);
+    tree.set_session_name("export demo".to_string());
     tree.add_node(sample_tool_node());
     tree
 }
@@ -100,17 +100,7 @@ fn empty_tree_renders_header_without_messages() {
 
 #[test]
 fn falls_back_to_session_id_when_unnamed() {
-    let mut tree = SessionTree::new();
-    tree.set_active_leaf(Some("leaf-1".to_string()));
-    tree.add_node(TreeNodeData {
-        id: "node-1".to_string(),
-        parent_id: None,
-        timestamp: Utc::now(),
-        kind: TreeNodeKind::UserTurn,
-        messages: vec![ChatMessage::user("hello")],
-        label: None,
-        metadata: None,
-    });
+    let tree = tree_with_root_turn(vec![ChatMessage::user("hello")]);
     let markdown = render_markdown(&tree, "abc-123");
     assert!(markdown.contains("# rho session: abc-123"), "{markdown}");
 }

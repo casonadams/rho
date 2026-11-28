@@ -11,7 +11,8 @@ pub use app::{
 };
 pub use file::ModelsConfig;
 pub(crate) use file::{
-    BashConfigFile, FileConfig, LspConfigFile, RecapConfigFile, WebFetchConfigFile, WebSearchConfigFile,
+    BashConfigFile, FileConfig, LspConfigFile, RecapConfigFile, ToolsConfigFile, WebFetchConfigFile,
+    WebSearchConfigFile, WebToolsConfigFile,
 };
 pub use integrations::{
     McpConfig, McpDirectTools, McpExposureMode, McpLifecycleMode, McpOAuthConfig, McpServerConfig, McpTransportKind,

@@ -13,6 +13,12 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
     }
 }
 
+fn expand_with_files(files: &[(&str, &str)], content: &str) -> String {
+    let temp = TestDir::new();
+    write_files(&temp, files);
+    expand_transclusions(content, &temp)
+}
+
 #[test_case(
     "sub.md",
     "Inlined content from sub.md",
@@ -28,25 +34,18 @@ fn write_files(dir: &Path, files: &[(&str, &str)]) {
     "whitespace and comment"
 )]
 fn referenced_file_replaces_its_directive(file: &str, body: &str, content: &str, expected: &str) {
-    let temp = TestDir::new();
-    write_files(&temp, &[(file, body)]);
-    let expanded = expand_transclusions(content, &temp);
-    assert_eq!(expanded, expected);
+    assert_eq!(expand_with_files(&[(file, body)], content), expected);
 }
 
 #[test]
 fn test_code_fences_are_not_transcluded() {
-    let temp = TestDir::new();
     let content = "```python\n@app.route('/')\ndef index(): pass\n```";
-    let expanded = expand_transclusions(content, &temp);
-    assert_eq!(expanded, content);
+    assert_eq!(expand_with_files(&[], content), content);
 }
 
 #[test]
 fn test_missing_file_transclusion_fails_gracefully() {
-    let temp = TestDir::new();
-    let content = "Before\n@nonexistent.md\nAfter";
-    let expanded = expand_transclusions(content, &temp);
+    let expanded = expand_with_files(&[], "Before\n@nonexistent.md\nAfter");
     assert!(expanded.contains("<!-- Transclusion failed: file not found: nonexistent.md -->"));
     assert!(expanded.starts_with("Before\n"));
     assert!(expanded.ends_with("\nAfter"));
@@ -54,49 +53,40 @@ fn test_missing_file_transclusion_fails_gracefully() {
 
 #[test]
 fn test_recursive_transclusion_up_to_depth_limit() {
-    let temp = TestDir::new();
-    write_files(
-        &temp,
+    let expanded = expand_with_files(
         &[
             ("c.md", "Level 3 content"),
             ("b.md", "Level 2:\n@c.md"),
             ("a.md", "Level 1:\n@b.md"),
         ],
+        "@a.md",
     );
-
-    let expanded = expand_transclusions("@a.md", &temp);
     assert_eq!(expanded, "Level 1:\nLevel 2:\nLevel 3 content");
 }
 
 #[test]
 fn test_transclusion_depth_limit_exceeded() {
-    let temp = TestDir::new();
-    write_files(
-        &temp,
+    let expanded = expand_with_files(
         &[
             ("d.md", "Level 4"),
             ("c.md", "@d.md"),
             ("b.md", "@c.md"),
             ("a.md", "@b.md"),
         ],
+        "@a.md",
     );
-
-    let expanded = expand_transclusions("@a.md", &temp);
     assert!(expanded.contains("<!-- Transclusion depth limit exceeded: d.md -->"));
 }
 
 #[test]
 fn test_circular_transclusion_cycle_detected() {
-    let temp = TestDir::new();
-    write_files(
-        &temp,
+    let expanded = expand_with_files(
         &[
             ("cycle_a.md", "From A:\n@cycle_b.md"),
             ("cycle_b.md", "From B:\n@cycle_a.md"),
         ],
+        "@cycle_a.md",
     );
-
-    let expanded = expand_transclusions("@cycle_a.md", &temp);
     assert!(expanded.contains("<!-- Transclusion loop detected: cycle_a.md -->"));
 }
 

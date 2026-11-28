@@ -1,4 +1,5 @@
-use super::normalize::{has_whitespace_relaxed_match, normalize_line_endings, truncate_snippet};
+use super::normalize::{has_whitespace_relaxed_match, normalize_line_endings};
+use crate::tools::truncate::truncate_snippet;
 use rho_harness_core::args::EditReplacement;
 use std::ops::Range;
 

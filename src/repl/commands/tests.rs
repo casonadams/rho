@@ -29,6 +29,33 @@ fn test_context<'a>(
     }
 }
 
+async fn dispatch_in(line: &str, config: &mut Config, renderer: &TerminalRenderer) -> Option<CommandResult> {
+    let mut auth = AuthStore::default();
+    let mut context = test_context(config, &mut auth, renderer);
+    SlashCommandHandler::handle(line, &mut context).await.unwrap()
+}
+
+async fn dispatch(line: &str) -> Option<CommandResult> {
+    dispatch_in(line, &mut Config::default(), &collecting_renderer().0).await
+}
+
+async fn run_in_session(
+    line: &str,
+    config: &mut Config,
+    session_manager: &SessionManager,
+) -> (Option<CommandResult>, String) {
+    let mut auth = AuthStore::default();
+    let (renderer, mut events) = collecting_renderer();
+    let session_id = session_manager.session_id.clone();
+    let mut context = SlashCommandContext {
+        session_id: Some(&session_id),
+        session_manager: Some(session_manager),
+        ..test_context(config, &mut auth, &renderer)
+    };
+    let result = SlashCommandHandler::handle(line, &mut context).await.unwrap();
+    (result, collected_output(&mut events))
+}
+
 async fn run_command(
     line: &str,
     config: &mut Config,
@@ -38,13 +65,9 @@ async fn run_command(
     let mut auth = AuthStore::default();
     let (renderer, mut events) = collecting_renderer();
     let mut context = SlashCommandContext {
-        config,
-        auth_store: &mut auth,
-        renderer: &renderer,
         session_id: Some(session_id),
-        session_manager: None,
         engine,
-        home_dir: None,
+        ..test_context(config, &mut auth, &renderer)
     };
     let result = SlashCommandHandler::handle(line, &mut context).await.unwrap();
     (result, collected_output(&mut events))
@@ -54,14 +77,8 @@ async fn run_command(
 #[test_case("/compact focus on errors and tests", Some("focus on errors and tests"); "with instructions")]
 #[tokio::test]
 async fn compact_command_dispatches_with_optional_instructions(line: &str, instructions: Option<&str>) {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let result = SlashCommandHandler::handle(line, &mut context).await.unwrap();
     assert_eq!(
-        result,
+        dispatch(line).await,
         Some(CommandResult::Compact {
             instructions: instructions.map(str::to_string)
         })
@@ -151,25 +168,13 @@ async fn help_is_emitted_through_the_renderer() {
 #[test_case("claude"; "claude")]
 #[tokio::test]
 async fn login_is_dispatched_without_collecting_credentials(provider: &str) {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let cmd = format!("/login {provider}");
-    let res = SlashCommandHandler::handle(&cmd, &mut context).await.unwrap();
+    let res = dispatch(&format!("/login {provider}")).await;
     assert!(matches!(res, Some(CommandResult::Login { provider: Some(p) }) if p == provider));
 }
 
 #[tokio::test]
 async fn bare_login_opens_the_login_selector() {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let bare_res = SlashCommandHandler::handle("/login", &mut context).await.unwrap();
-    assert_eq!(bare_res, Some(CommandResult::OpenLoginSelector));
+    assert_eq!(dispatch("/login").await, Some(CommandResult::OpenLoginSelector));
 }
 
 #[test_case("/mcp", true, CommandResult::OpenMcpSelector; "mcp interactive")]
@@ -196,15 +201,12 @@ async fn bare_login_opens_the_login_selector() {
 )]
 #[tokio::test]
 async fn mcp_and_logout_commands_dispatch_by_renderer_mode(line: &str, interactive: bool, expected: CommandResult) {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
     let renderer = if interactive {
         collecting_renderer().0
     } else {
         TerminalRenderer::default()
     };
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-    let res = SlashCommandHandler::handle(line, &mut context).await.unwrap();
+    let res = dispatch_in(line, &mut Config::default(), &renderer).await;
     assert_eq!(res, Some(expected));
 }
 
@@ -223,11 +225,7 @@ async fn model_switch_is_returned_for_the_switch_to_apply(input: &str, current: 
         provider: current.to_string(),
         ..Config::default()
     };
-    let mut auth = AuthStore::default();
-    let (renderer, _events) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let result = SlashCommandHandler::handle(input, &mut context).await.unwrap();
+    let result = dispatch_in(input, &mut config, &collecting_renderer().0).await;
 
     assert_eq!(
         result,
@@ -299,13 +297,7 @@ async fn model_command_keeps_the_selected_provider_that_lists_the_model() {
 #[test_case("/reload now", Some(CommandResult::Reload); "reload with argument")]
 #[tokio::test]
 async fn tree_rewind_and_reload_commands_return_expected_results(input: &str, expected: Option<CommandResult>) {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let result = SlashCommandHandler::handle(input, &mut context).await.unwrap();
-    assert_eq!(result, expected);
+    assert_eq!(dispatch(input).await, expected);
 }
 
 #[tokio::test]
@@ -401,14 +393,13 @@ fn is_slash_command_recognizes_root_commands_and_excludes_file_paths() {
 async fn setup_export_session(
     workspace: &std::path::Path,
     messages: Vec<rho_harness_core::model::ChatMessage>,
-) -> (Config, SessionManager, String) {
+) -> (Config, SessionManager) {
     let config = Config {
         sessions_dir: workspace.join("sessions"),
         ..Config::default()
     };
     let sm = seed_session(&config, messages).await;
-    let sid = sm.session_id.clone();
-    (config, sm, sid)
+    (config, sm)
 }
 
 #[tokio::test]
@@ -418,47 +409,25 @@ async fn export_command_writes_markdown_default_path() {
         rho_harness_core::model::ChatMessage::user("hello for export"),
         rho_harness_core::model::ChatMessage::assistant("hello from the transcript"),
     ];
-    let (mut config, session_manager, session_id) = setup_export_session(&workspace, msgs).await;
+    let (mut config, session_manager) = setup_export_session(&workspace, msgs).await;
 
-    let (mut auth, (renderer, mut events)) = (AuthStore::default(), collecting_renderer());
-    let mut context = SlashCommandContext {
-        config: &mut config,
-        auth_store: &mut auth,
-        renderer: &renderer,
-        session_id: Some(&session_id),
-        session_manager: Some(&session_manager),
-        engine: None,
-        home_dir: None,
-    };
-
-    let result = SlashCommandHandler::handle("/export", &mut context).await.unwrap();
+    let (result, output) = run_in_session("/export", &mut config, &session_manager).await;
     assert!(matches!(result, Some(CommandResult::Continue)));
 
-    let written = config.sessions_dir.join(format!("{session_id}.md"));
+    let written = config.sessions_dir.join(format!("{}.md", session_manager.session_id));
     let content = std::fs::read_to_string(&written).unwrap();
     assert!(content.contains("# rho session:") && content.contains("hello for export"));
-    assert!(collected_output(&mut events).contains("[Exported session to"));
+    assert!(output.contains("[Exported session to"));
 }
 
 #[tokio::test]
 async fn export_command_writes_html_to_override_path() {
     let workspace = rho_test_support::TestDir::new();
     let override_path = workspace.join("out/transcript.html");
-    let (mut config, session_manager, session_id) = setup_export_session(&workspace, Vec::new()).await;
-
-    let (mut auth, (renderer, _)) = (AuthStore::default(), collecting_renderer());
-    let mut context = SlashCommandContext {
-        config: &mut config,
-        auth_store: &mut auth,
-        renderer: &renderer,
-        session_id: Some(&session_id),
-        session_manager: Some(&session_manager),
-        engine: None,
-        home_dir: None,
-    };
+    let (mut config, session_manager) = setup_export_session(&workspace, Vec::new()).await;
 
     let cmd = format!("/export html {}", override_path.display());
-    let result = SlashCommandHandler::handle(&cmd, &mut context).await.unwrap();
+    let (result, _) = run_in_session(&cmd, &mut config, &session_manager).await;
     assert!(matches!(result, Some(CommandResult::Continue)));
     assert!(
         std::fs::read_to_string(&override_path)
@@ -470,30 +439,11 @@ async fn export_command_writes_html_to_override_path() {
 #[tokio::test]
 async fn export_command_rejects_unknown_format_with_usage() {
     let workspace = rho_test_support::TestDir::new();
-    let mut config = Config {
-        sessions_dir: workspace.join("sessions"),
-        ..Config::default()
-    };
-    let session_manager = seed_session(&config, Vec::new()).await;
-    let session_id = session_manager.session_id.clone();
+    let (mut config, session_manager) = setup_export_session(&workspace, Vec::new()).await;
 
-    let mut auth = AuthStore::default();
-    let (renderer, mut events) = collecting_renderer();
-    let mut context = SlashCommandContext {
-        config: &mut config,
-        auth_store: &mut auth,
-        renderer: &renderer,
-        session_id: Some(&session_id),
-        session_manager: Some(&session_manager),
-        engine: None,
-        home_dir: None,
-    };
-
-    let result = SlashCommandHandler::handle("/export unknown_format", &mut context)
-        .await
-        .unwrap();
+    let (result, output) = run_in_session("/export unknown_format", &mut config, &session_manager).await;
     assert!(matches!(result, Some(CommandResult::Continue)));
-    assert!(collected_output(&mut events).contains("Usage: /export [html|md] [path]"));
+    assert!(output.contains("Usage: /export [html|md] [path]"));
 }
 
 #[tokio::test]
@@ -547,13 +497,8 @@ fn skill_context<'a>(
     home_dir: Option<&'a std::path::Path>,
 ) -> SlashCommandContext<'a> {
     SlashCommandContext {
-        config,
-        auth_store: auth,
-        renderer,
-        session_id: None,
-        session_manager: None,
-        engine: None,
         home_dir,
+        ..test_context(config, auth, renderer)
     }
 }
 
@@ -679,52 +624,32 @@ async fn usage_commands_display_cache_stats_when_present() {
     }
 }
 
-#[test]
-fn test_prompt_model_choice_from() {
-    use super::model::prompt_model_choice_from;
-    use std::io::Cursor;
+const MODEL_CHOICES: &[&str] = &[
+    "gpt-4o (openai) - Flagship model",
+    "claude-3-5-sonnet (anthropic) - Smart model",
+];
+const SKILL_CHOICES: &[&str] = &["review - Code reviewer (built-in)", "lint - Linter (custom)"];
 
-    let mut reader = Cursor::new(b"1\n");
-    let mut writer = Vec::new();
-    assert_eq!(prompt_model_choice_from(&mut reader, &mut writer, &[]), None);
-
-    let models = vec![
-        "gpt-4o (openai) - Flagship model".to_string(),
-        "claude-3-5-sonnet (anthropic) - Smart model".to_string(),
-    ];
-
-    let mut reader2 = Cursor::new(b"2\n");
-    let mut writer2 = Vec::new();
-    let choice = prompt_model_choice_from(&mut reader2, &mut writer2, &models);
-    assert_eq!(choice, Some(("claude-3-5-sonnet".to_string(), "anthropic".to_string())));
-
-    let mut reader3 = Cursor::new(b"99\n");
-    let mut writer3 = Vec::new();
-    assert_eq!(prompt_model_choice_from(&mut reader3, &mut writer3, &models), None);
+fn owned(choices: &[&str]) -> Vec<String> {
+    choices.iter().map(|choice| choice.to_string()).collect()
 }
 
-#[test]
-fn test_prompt_skill_choice_from() {
-    use super::skills::prompt_skill_choice_from;
-    use std::io::Cursor;
-
-    let mut reader = Cursor::new(b"1\n");
+#[test_case(&[], "1\n", None; "no models")]
+#[test_case(MODEL_CHOICES, "2\n", Some(("claude-3-5-sonnet", "anthropic")); "valid index")]
+#[test_case(MODEL_CHOICES, "99\n", None; "out of range")]
+fn prompt_model_choice_from_parses_the_picked_model(choices: &[&str], input: &str, expected: Option<(&str, &str)>) {
     let mut writer = Vec::new();
-    assert_eq!(prompt_skill_choice_from(&mut reader, &mut writer, &[]), None);
+    let choice = super::model::prompt_model_choice_from(&mut input.as_bytes(), &mut writer, &owned(choices));
+    assert_eq!(choice, expected.map(|(m, p)| (m.to_string(), p.to_string())));
+}
 
-    let skills = vec![
-        "review - Code reviewer (built-in)".to_string(),
-        "lint - Linter (custom)".to_string(),
-    ];
-
-    let mut reader2 = Cursor::new(b"1\n");
-    let mut writer2 = Vec::new();
-    let choice = prompt_skill_choice_from(&mut reader2, &mut writer2, &skills);
-    assert_eq!(choice, Some("review".to_string()));
-
-    let mut reader3 = Cursor::new(b"abc\n");
-    let mut writer3 = Vec::new();
-    assert_eq!(prompt_skill_choice_from(&mut reader3, &mut writer3, &skills), None);
+#[test_case(&[], "1\n", None; "no skills")]
+#[test_case(SKILL_CHOICES, "1\n", Some("review"); "valid index")]
+#[test_case(SKILL_CHOICES, "abc\n", None; "not a number")]
+fn prompt_skill_choice_from_parses_the_picked_skill(choices: &[&str], input: &str, expected: Option<&str>) {
+    let mut writer = Vec::new();
+    let choice = super::skills::prompt_skill_choice_from(&mut input.as_bytes(), &mut writer, &owned(choices));
+    assert_eq!(choice, expected.map(str::to_string));
 }
 
 #[test]
@@ -831,14 +756,8 @@ fn help_arg_completion_completes_builtin_commands() {
 #[test_case("/btw  keep   spacing\nline2 ", Some("keep   spacing\nline2"); "inner spacing kept")]
 #[tokio::test]
 async fn btw_command_parses_optional_question(line: &str, expected: Option<&str>) {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let result = SlashCommandHandler::handle(line, &mut context).await.unwrap();
     assert_eq!(
-        result,
+        dispatch(line).await,
         Some(CommandResult::Btw {
             question: expected.map(str::to_string)
         })
@@ -847,12 +766,6 @@ async fn btw_command_parses_optional_question(line: &str, expected: Option<&str>
 
 #[tokio::test]
 async fn recap_command_parses_and_is_immediate_mid_turn() {
-    let mut config = Config::default();
-    let mut auth = AuthStore::default();
-    let (renderer, _) = collecting_renderer();
-    let mut context = test_context(&mut config, &mut auth, &renderer);
-
-    let result = SlashCommandHandler::handle("/recap", &mut context).await.unwrap();
-    assert_eq!(result, Some(CommandResult::Recap));
+    assert_eq!(dispatch("/recap").await, Some(CommandResult::Recap));
     assert_eq!(mid_turn_policy("/recap"), MidTurnPolicy::Immediate);
 }

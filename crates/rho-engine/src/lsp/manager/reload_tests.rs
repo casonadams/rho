@@ -4,8 +4,7 @@ use crate::test_support::TestDir;
 use serde_json::json;
 
 fn write_lsp_json(path: &Path, text: &str, modified: SystemTime) {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, text).unwrap();
+    crate::test_support::write_file(path, text);
     std::fs::File::options()
         .write(true)
         .open(path)

@@ -1,6 +1,7 @@
 use super::*;
 use crate::provider::adapter::ModelStreamEvent;
 use rho_harness_core::error::AppError;
+use test_case::test_case;
 
 #[test]
 fn reasoning_summary_parts_inject_paragraph_breaks_between_steps() {
@@ -491,19 +492,18 @@ async fn call_id_falls_back_to_the_wire_id_then_to_the_output_index() {
     assert_eq!(id, "call-3");
 }
 
+#[test_case(
+    ",\"arguments\":\"{\\\"path\\\": \\\"src/lib\"",
+    serde_json::json!({"raw": "{\"path\": \"src/lib"});
+    "truncated arguments are kept raw instead of replaced with an empty object"
+)]
+#[test_case("", serde_json::json!({}); "missing arguments become an empty object")]
 #[tokio::test]
-async fn truncated_tool_arguments_are_kept_raw_instead_of_replaced_with_an_empty_object() {
+async fn done_item_tool_arguments_are_parsed(arguments_field: &str, expected: serde_json::Value) {
     let done = item(
         "done",
-        ",\"id\":\"fc1\",\"call_id\":\"c1\",\"name\":\"read\",\"arguments\":\"{\\\"path\\\": \\\"src/lib\"",
+        &format!(",\"id\":\"fc1\",\"call_id\":\"c1\",\"name\":\"read\"{arguments_field}"),
     );
     let (_, _, args) = tool_call_from(&[done, COMPLETED.into()]).await;
-    assert_eq!(args, serde_json::json!({"raw": "{\"path\": \"src/lib"}));
-}
-
-#[tokio::test]
-async fn missing_tool_arguments_become_an_empty_object() {
-    let done = item("done", ",\"id\":\"fc1\",\"call_id\":\"c1\",\"name\":\"read\"");
-    let (_, _, args) = tool_call_from(&[done, COMPLETED.into()]).await;
-    assert_eq!(args, serde_json::json!({}));
+    assert_eq!(args, expected);
 }

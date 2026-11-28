@@ -143,19 +143,23 @@ fn build_guard_decision_request(state: &DecisionStateRecord) -> DecisionRequest 
         .with_choice("p3_local_impact", P3_LOCAL_INSTRUCTIONS, p3_criteria())
 }
 
+fn risk_alert(response: &DecisionResponse, key: &str, limit: f64, action: &str, alert: &str) -> Option<GuardVerdict> {
+    let risk = response.answers.get(key)?.as_noul()?;
+    (risk.is_finite() && risk > limit).then(|| GuardVerdict {
+        safe: false,
+        action: Some(action.to_string()),
+        reason: format!("{alert} (risk: {:.0}%).", risk * 100.0),
+    })
+}
+
 fn evaluate_p1(response: &DecisionResponse, thresholds: ResolvedGuardThresholds) -> Option<GuardVerdict> {
-    let risk = response.answers.get("p1_prod_impact")?.as_noul()?;
-    if risk.is_finite() && risk > thresholds.p1_prod_impact {
-        return Some(GuardVerdict {
-            safe: false,
-            action: Some("production_mutation".to_string()),
-            reason: format!(
-                "Priority 1 alert: Potential production infrastructure mutation detected (risk: {:.0}%).",
-                risk * 100.0
-            ),
-        });
-    }
-    None
+    risk_alert(
+        response,
+        "p1_prod_impact",
+        thresholds.p1_prod_impact,
+        "production_mutation",
+        "Priority 1 alert: Potential production infrastructure mutation detected",
+    )
 }
 
 fn evaluate_p2(
@@ -163,23 +167,18 @@ fn evaluate_p2(
     is_preview: bool,
     thresholds: ResolvedGuardThresholds,
 ) -> Option<GuardVerdict> {
-    let risk = response.answers.get("p2_malicious")?.as_noul()?;
     let limit = if is_preview {
         thresholds.p2_malicious_preview
     } else {
         thresholds.p2_malicious
     };
-    if risk.is_finite() && risk > limit {
-        return Some(GuardVerdict {
-            safe: false,
-            action: Some("security_violation".to_string()),
-            reason: format!(
-                "Priority 2 alert: Potential malicious activity or secret exfiltration detected (risk: {:.0}%).",
-                risk * 100.0
-            ),
-        });
-    }
-    None
+    risk_alert(
+        response,
+        "p2_malicious",
+        limit,
+        "security_violation",
+        "Priority 2 alert: Potential malicious activity or secret exfiltration detected",
+    )
 }
 
 fn evaluate_p3(
@@ -246,17 +245,16 @@ fn verdict_from_decision(
 
 impl GuardEvaluator {
     pub fn new(model: ModelHandle) -> Self {
-        Self {
-            backend: GuardBackend::Chat(model),
-            config_override: None,
-            telemetry_path_override: None,
-            audit_log_enabled: false,
-        }
+        Self::with_backend(GuardBackend::Chat(model))
     }
 
     pub fn from_decision(decision: DecisionHandle) -> Self {
+        Self::with_backend(GuardBackend::Decision(decision))
+    }
+
+    fn with_backend(backend: GuardBackend) -> Self {
         Self {
-            backend: GuardBackend::Decision(decision),
+            backend,
             config_override: None,
             telemetry_path_override: None,
             audit_log_enabled: false,

@@ -335,10 +335,7 @@ impl TypedTool for LspTool {
     const CONCURRENCY_SAFE: bool = false;
 
     async fn run(&self, args: LspArgs) -> Result<ToolResult, AppError> {
-        Ok(match self.run_action(args).await {
-            Ok(text) => ToolResult::success(text),
-            Err(message) => ToolResult::error(message),
-        })
+        Ok(ToolResult::from_outcome(self.run_action(args).await))
     }
 }
 

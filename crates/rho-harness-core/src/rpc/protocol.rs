@@ -232,6 +232,7 @@ pub enum RpcEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use test_case::test_case;
 
     #[test]
     fn test_rpc_request_parsing() {
@@ -249,13 +250,18 @@ mod tests {
         assert!(res_json.contains("\"id\":\"req-1\""));
     }
 
-    #[test]
-    fn test_rpc_event_serialization() {
-        let event = RpcEvent::TextChunk {
-            content: "Hello world".to_string(),
-        };
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(json, r#"{"type":"text_chunk","content":"Hello world"}"#);
+    #[test_case(
+        RpcEvent::TextChunk { content: "Hello world".to_string() },
+        r#"{"type":"text_chunk","content":"Hello world"}"#;
+        "text chunk"
+    )]
+    #[test_case(
+        RpcEvent::StatusChanged { status: "waiting_approval".to_string() },
+        r#"{"type":"status_changed","status":"waiting_approval"}"#;
+        "status changed"
+    )]
+    fn test_rpc_event_serialization(event: RpcEvent, expected: &str) {
+        assert_eq!(serde_json::to_string(&event).unwrap(), expected);
     }
 
     #[test]
@@ -267,92 +273,53 @@ mod tests {
         assert_eq!(serde_json::from_str::<RpcEvent>(json).unwrap(), event);
     }
 
-    #[test]
-    fn test_rpc_extended_commands_parsing() {
-        let set_thinking: RpcRequest = serde_json::from_str(r#"{"type":"set_thinking","level":"high"}"#).unwrap();
-        assert_eq!(
-            set_thinking.command,
-            RpcCommand::SetThinking {
-                level: "high".to_string()
-            }
-        );
-
-        let get_tree: RpcRequest = serde_json::from_str(r#"{"type":"get_tree"}"#).unwrap();
-        assert_eq!(get_tree.command, RpcCommand::GetTree);
-
-        let switch_branch: RpcRequest =
-            serde_json::from_str(r#"{"type":"switch_branch","node_id":"node-123"}"#).unwrap();
-        assert_eq!(
-            switch_branch.command,
-            RpcCommand::SwitchBranch {
-                node_id: "node-123".to_string()
-            }
-        );
-
-        let set_label: RpcRequest =
-            serde_json::from_str(r#"{"type":"set_node_label","node_id":"node-1","label":"v1.0"}"#).unwrap();
-        assert_eq!(
-            set_label.command,
-            RpcCommand::SetNodeLabel {
-                node_id: "node-1".to_string(),
-                label: Some("v1.0".to_string())
-            }
-        );
-
-        let list_sessions: RpcRequest = serde_json::from_str(r#"{"type":"list_sessions"}"#).unwrap();
-        assert_eq!(list_sessions.command, RpcCommand::ListSessions);
-
-        let resume: RpcRequest = serde_json::from_str(r#"{"type":"resume_session","session_id":"sess-abc"}"#).unwrap();
-        assert_eq!(
-            resume.command,
-            RpcCommand::ResumeSession {
-                session_id: "sess-abc".to_string()
-            }
-        );
-
-        let fork: RpcRequest = serde_json::from_str(r#"{"type":"fork_session"}"#).unwrap();
-        assert_eq!(fork.command, RpcCommand::ForkSession { node_id: None });
-
-        let get_info: RpcRequest = serde_json::from_str(r#"{"type":"get_node_info"}"#).unwrap();
-        assert_eq!(get_info.command, RpcCommand::GetNodeInfo);
-
-        let create_session: RpcRequest =
-            serde_json::from_str(r#"{"type":"create_session","workspace":"/tmp/repo"}"#).unwrap();
-        assert_eq!(
-            create_session.command,
-            RpcCommand::CreateSession {
-                workspace: Some("/tmp/repo".to_string())
-            }
-        );
-
-        let auth_login: RpcRequest = serde_json::from_str(r#"{"type":"auth_login","provider":"antigravity"}"#).unwrap();
-        assert_eq!(
-            auth_login.command,
-            RpcCommand::AuthLogin {
-                provider: "antigravity".to_string()
-            }
-        );
-
-        let auth_input: RpcRequest =
-            serde_json::from_str(r#"{"type":"auth_input","interaction_id":"int-1","secret_value":"tok-123"}"#).unwrap();
-        assert_eq!(
-            auth_input.command,
-            RpcCommand::AuthInput {
-                interaction_id: "int-1".to_string(),
-                secret_value: Some("tok-123".to_string()),
-                selected_option: None,
-            }
-        );
-
-        let set_key: RpcRequest =
-            serde_json::from_str(r#"{"type":"set_api_key","provider":"anthropic","api_key":"sk-ant-test"}"#).unwrap();
-        assert_eq!(
-            set_key.command,
-            RpcCommand::SetApiKey {
-                provider: "anthropic".to_string(),
-                api_key: "sk-ant-test".to_string(),
-            }
-        );
+    #[test_case(r#"{"type":"set_thinking","level":"high"}"#, RpcCommand::SetThinking { level: "high".to_string() }; "set thinking")]
+    #[test_case(r#"{"type":"get_tree"}"#, RpcCommand::GetTree; "get tree")]
+    #[test_case(
+        r#"{"type":"switch_branch","node_id":"node-123"}"#,
+        RpcCommand::SwitchBranch { node_id: "node-123".to_string() };
+        "switch branch"
+    )]
+    #[test_case(
+        r#"{"type":"set_node_label","node_id":"node-1","label":"v1.0"}"#,
+        RpcCommand::SetNodeLabel { node_id: "node-1".to_string(), label: Some("v1.0".to_string()) };
+        "set node label"
+    )]
+    #[test_case(r#"{"type":"list_sessions"}"#, RpcCommand::ListSessions; "list sessions")]
+    #[test_case(
+        r#"{"type":"resume_session","session_id":"sess-abc"}"#,
+        RpcCommand::ResumeSession { session_id: "sess-abc".to_string() };
+        "resume session"
+    )]
+    #[test_case(r#"{"type":"fork_session"}"#, RpcCommand::ForkSession { node_id: None }; "fork session")]
+    #[test_case(r#"{"type":"get_node_info"}"#, RpcCommand::GetNodeInfo; "get node info")]
+    #[test_case(
+        r#"{"type":"create_session","workspace":"/tmp/repo"}"#,
+        RpcCommand::CreateSession { workspace: Some("/tmp/repo".to_string()) };
+        "create session"
+    )]
+    #[test_case(
+        r#"{"type":"auth_login","provider":"antigravity"}"#,
+        RpcCommand::AuthLogin { provider: "antigravity".to_string() };
+        "auth login"
+    )]
+    #[test_case(
+        r#"{"type":"auth_input","interaction_id":"int-1","secret_value":"tok-123"}"#,
+        RpcCommand::AuthInput {
+            interaction_id: "int-1".to_string(),
+            secret_value: Some("tok-123".to_string()),
+            selected_option: None,
+        };
+        "auth input"
+    )]
+    #[test_case(
+        r#"{"type":"set_api_key","provider":"anthropic","api_key":"sk-ant-test"}"#,
+        RpcCommand::SetApiKey { provider: "anthropic".to_string(), api_key: "sk-ant-test".to_string() };
+        "set api key"
+    )]
+    fn test_rpc_extended_commands_parsing(json: &str, expected: RpcCommand) {
+        let request: RpcRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(request.command, expected);
     }
 
     #[test]
@@ -394,15 +361,6 @@ mod tests {
             comp_json,
             r#"{"type":"auth_complete","provider":"claude","success":true}"#
         );
-    }
-
-    #[test]
-    fn test_rpc_status_changed_event() {
-        let event = RpcEvent::StatusChanged {
-            status: "waiting_approval".to_string(),
-        };
-        let json = serde_json::to_string(&event).unwrap();
-        assert_eq!(json, r#"{"type":"status_changed","status":"waiting_approval"}"#);
     }
 
     #[test]

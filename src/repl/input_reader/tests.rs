@@ -31,10 +31,23 @@ fn test_reader() -> (
     (reader, sender, reads)
 }
 
+fn char_key(c: char) -> Event {
+    Event::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE))
+}
+
+fn down_key(kind: crossterm::event::KeyEventKind) -> Event {
+    Event::Key(KeyEvent {
+        code: KeyCode::Down,
+        modifiers: KeyModifiers::NONE,
+        kind,
+        state: crossterm::event::KeyEventState::empty(),
+    })
+}
+
 #[tokio::test]
 async fn forwards_events_and_propagates_input_errors() {
     let (mut reader, source, _) = test_reader();
-    let event = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    let event = char_key('x');
     source.send(SourceCommand::Event(event.clone())).unwrap();
     source.send(SourceCommand::Error).unwrap();
 
@@ -47,7 +60,7 @@ async fn forwards_events_and_propagates_input_errors() {
 #[tokio::test]
 async fn a_burst_of_resizes_is_delivered_as_the_final_size_and_keeps_event_order() {
     let (mut reader, source, _) = test_reader();
-    let key = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
+    let key = char_key('x');
     for event in [
         Event::Resize(80, 24),
         Event::Resize(81, 24),
@@ -85,7 +98,7 @@ async fn a_single_resize_and_a_source_error_after_a_burst_are_both_delivered() {
 #[tokio::test]
 async fn ignores_interrupted_errors_and_continues_reading() {
     let (mut reader, source, _) = test_reader();
-    let event = Event::Key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::NONE));
+    let event = char_key('y');
     source.send(SourceCommand::Interrupted).unwrap();
     source.send(SourceCommand::Event(event.clone())).unwrap();
 
@@ -129,9 +142,8 @@ fn terminal_reader_spawns_and_joins_cleanly() {
 #[tokio::test]
 async fn drain_discards_buffered_events() {
     let (mut reader, source, _) = test_reader();
-    let event = Event::Key(KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE));
-    source.send(SourceCommand::Event(event.clone())).unwrap();
-    source.send(SourceCommand::Event(event)).unwrap();
+    source.send(SourceCommand::Event(char_key('x'))).unwrap();
+    source.send(SourceCommand::Event(char_key('x'))).unwrap();
     tokio::time::sleep(Duration::from_millis(50)).await;
     reader.drain();
     assert!(reader.events.try_recv().is_err());
@@ -141,24 +153,9 @@ async fn drain_discards_buffered_events() {
 #[tokio::test]
 async fn discards_key_release_events_while_forwarding_press_and_repeat() {
     let (mut reader, source, _) = test_reader();
-    let press = Event::Key(KeyEvent {
-        code: KeyCode::Down,
-        modifiers: KeyModifiers::NONE,
-        kind: crossterm::event::KeyEventKind::Press,
-        state: crossterm::event::KeyEventState::empty(),
-    });
-    let release = Event::Key(KeyEvent {
-        code: KeyCode::Down,
-        modifiers: KeyModifiers::NONE,
-        kind: crossterm::event::KeyEventKind::Release,
-        state: crossterm::event::KeyEventState::empty(),
-    });
-    let repeat = Event::Key(KeyEvent {
-        code: KeyCode::Down,
-        modifiers: KeyModifiers::NONE,
-        kind: crossterm::event::KeyEventKind::Repeat,
-        state: crossterm::event::KeyEventState::empty(),
-    });
+    let press = down_key(crossterm::event::KeyEventKind::Press);
+    let release = down_key(crossterm::event::KeyEventKind::Release);
+    let repeat = down_key(crossterm::event::KeyEventKind::Repeat);
 
     source.send(SourceCommand::Event(press.clone())).unwrap();
     source.send(SourceCommand::Event(release)).unwrap();

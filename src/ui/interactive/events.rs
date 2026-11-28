@@ -19,6 +19,17 @@ pub enum OutputEvent {
     StreamText(String),
 }
 
+impl OutputEvent {
+    /// Appends `self` to `outputs`, joining it to the last output of the same kind.
+    pub(crate) fn push_coalesced(self, outputs: &mut Vec<OutputEvent>) {
+        match (outputs.last_mut(), self) {
+            (Some(OutputEvent::Text(last)), OutputEvent::Text(text))
+            | (Some(OutputEvent::StreamText(last)), OutputEvent::StreamText(text)) => last.push_str(&text),
+            (_, output) => outputs.push(output),
+        }
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum UiPortError {
     #[error("interactive UI controller stopped")]
@@ -156,7 +167,7 @@ impl PendingUiBatch {
         match output {
             OutputEvent::Text(text) => {
                 self.release_stream_text(Pacer::take_all);
-                self.append_output(OutputEvent::Text(text));
+                OutputEvent::Text(text).push_coalesced(&mut self.outputs);
             }
             OutputEvent::StreamText(text) => self.stream_text.push(&text, now),
         }
@@ -165,15 +176,7 @@ impl PendingUiBatch {
     fn release_stream_text(&mut self, release: impl FnOnce(&mut Pacer) -> String) {
         let text = release(&mut self.stream_text);
         if !text.is_empty() {
-            self.append_output(OutputEvent::StreamText(text));
-        }
-    }
-
-    fn append_output(&mut self, output: OutputEvent) {
-        match (self.outputs.last_mut(), output) {
-            (Some(OutputEvent::Text(existing)), OutputEvent::Text(text))
-            | (Some(OutputEvent::StreamText(existing)), OutputEvent::StreamText(text)) => existing.push_str(&text),
-            (_, output) => self.outputs.push(output),
+            OutputEvent::StreamText(text).push_coalesced(&mut self.outputs);
         }
     }
 
@@ -319,87 +322,73 @@ impl InteractiveUi {
         (Self { sender }, receiver)
     }
 
-    pub fn output(&self, event: OutputEvent) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::Output(event))
-            .map_err(|_| UiPortError::Closed)
+    fn send(&self, event: UiEvent) -> Result<(), UiPortError> {
+        self.sender.send(event).map_err(|_| UiPortError::Closed)
     }
 
-    pub fn set_activity(&self, activity: Activity) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::Activity(activity))
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn set_running_tool(&self, command: Option<String>) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::RunningTool(command))
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn set_system_message(&self, message: Option<String>) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::SystemMessage(message))
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn tool_start(&self, request: ToolStartRequest) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::ToolStart(request))
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn tool_chunk(&self, chunk: String) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::ToolChunk { chunk })
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn tool_end(&self) -> Result<(), UiPortError> {
-        self.sender.send(UiEvent::ToolEnd).map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn push_transcript(&self, item: crate::ui::interactive::TranscriptItem) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::Transcript(item))
-            .map_err(|_| UiPortError::Closed)
-    }
-
-    pub fn push_recap(&self, text: String) -> Result<(), UiPortError> {
-        self.sender.send(UiEvent::Recap(text)).map_err(|_| UiPortError::Closed)
-    }
-
-    pub async fn request(&self, prompt: InteractionPrompt) -> Result<InteractionResponse, UiPortError> {
-        let (responder, receiver) = oneshot::channel();
-        self.sender
-            .send(UiEvent::Interaction {
-                prompt,
-                responder: InteractionResponder { responder },
-            })
-            .map_err(|_| UiPortError::Closed)?;
+    async fn ask<T>(&self, event: impl FnOnce(oneshot::Sender<T>) -> UiEvent) -> Result<T, UiPortError> {
+        let (response_tx, receiver) = oneshot::channel();
+        self.send(event(response_tx))?;
         receiver.await.map_err(|_| UiPortError::Closed)
     }
 
+    pub fn output(&self, event: OutputEvent) -> Result<(), UiPortError> {
+        self.send(UiEvent::Output(event))
+    }
+
+    pub fn set_activity(&self, activity: Activity) -> Result<(), UiPortError> {
+        self.send(UiEvent::Activity(activity))
+    }
+
+    pub fn set_running_tool(&self, command: Option<String>) -> Result<(), UiPortError> {
+        self.send(UiEvent::RunningTool(command))
+    }
+
+    pub fn set_system_message(&self, message: Option<String>) -> Result<(), UiPortError> {
+        self.send(UiEvent::SystemMessage(message))
+    }
+
+    pub fn tool_start(&self, request: ToolStartRequest) -> Result<(), UiPortError> {
+        self.send(UiEvent::ToolStart(request))
+    }
+
+    pub fn tool_chunk(&self, chunk: String) -> Result<(), UiPortError> {
+        self.send(UiEvent::ToolChunk { chunk })
+    }
+
+    pub fn tool_end(&self) -> Result<(), UiPortError> {
+        self.send(UiEvent::ToolEnd)
+    }
+
+    pub fn push_transcript(&self, item: crate::ui::interactive::TranscriptItem) -> Result<(), UiPortError> {
+        self.send(UiEvent::Transcript(item))
+    }
+
+    pub fn push_recap(&self, text: String) -> Result<(), UiPortError> {
+        self.send(UiEvent::Recap(text))
+    }
+
+    pub async fn request(&self, prompt: InteractionPrompt) -> Result<InteractionResponse, UiPortError> {
+        self.ask(|responder| UiEvent::Interaction {
+            prompt,
+            responder: InteractionResponder { responder },
+        })
+        .await
+    }
+
     pub fn dismiss_interaction(&self) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::DismissInteraction)
-            .map_err(|_| UiPortError::Closed)
+        self.send(UiEvent::DismissInteraction)
     }
 
     pub fn emit_a2ui(&self, message: rho_harness_core::a2ui::A2uiMessage) -> Result<(), UiPortError> {
-        self.sender
-            .send(UiEvent::A2ui { message })
-            .map_err(|_| UiPortError::Closed)
+        self.send(UiEvent::A2ui { message })
     }
 
     pub async fn request_a2ui_modal(
         &self,
         request: rho_harness_core::a2ui::A2uiModalRequest,
     ) -> Result<rho_harness_core::a2ui::A2uiModalResult, UiPortError> {
-        let (response_tx, receiver) = oneshot::channel();
-        self.sender
-            .send(UiEvent::A2uiModalRequest { request, response_tx })
-            .map_err(|_| UiPortError::Closed)?;
-        receiver.await.map_err(|_| UiPortError::Closed)
+        self.ask(|response_tx| UiEvent::A2uiModalRequest { request, response_tx })
+            .await
     }
 }

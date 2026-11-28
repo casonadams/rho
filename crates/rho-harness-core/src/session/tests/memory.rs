@@ -1,12 +1,11 @@
-use super::{SessionEventKind, SessionManager, complete_tool_turn, temp_dir};
+use super::{SessionEventKind, SessionManager, complete_tool_turn, dangling_tool_turn, new_session, temp_dir};
 use crate::model::{ChatMessage, UserContent};
 use test_case::test_case;
 
 #[tokio::test]
 async fn empty_v2_session_round_trips_after_reopen() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     assert!(store.load_messages().await.unwrap().is_empty());
     drop(store);
     let reopened = SessionManager::new(&dir, Some(&id)).unwrap();
@@ -16,8 +15,7 @@ async fn empty_v2_session_round_trips_after_reopen() {
 #[tokio::test]
 async fn canonical_memory_round_trips_multi_turn_and_multi_tool_order() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     store
         .append_messages(&id, complete_tool_turn(&["call-1", "call-2"]))
         .await
@@ -35,11 +33,8 @@ async fn canonical_memory_round_trips_multi_turn_and_multi_tool_order() {
 #[tokio::test]
 async fn rejects_orphan_dangling_and_miscorrelated_tools() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
-    let mut dangling = complete_tool_turn(&["call-1"]);
-    dangling.truncate(2);
-    assert!(store.append_messages(&id, dangling).await.is_err());
+    let (store, id) = new_session(&dir);
+    assert!(store.append_messages(&id, dangling_tool_turn()).await.is_err());
 
     let orphan = vec![
         complete_tool_turn(&["call-1"])[2].clone(),
@@ -60,8 +55,7 @@ async fn rejects_orphan_dangling_and_miscorrelated_tools() {
 #[tokio::test]
 async fn tool_call_id_reused_across_turns_succeeds() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     store
         .append_messages(&id, complete_tool_turn(&["call-1"]))
         .await
@@ -76,8 +70,7 @@ async fn tool_call_id_reused_across_turns_succeeds() {
 #[tokio::test]
 async fn duplicate_tool_call_id_within_same_message_is_rejected() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     let duplicate = complete_tool_turn(&["call-1", "call-1"]);
     assert!(store.append_messages(&id, duplicate).await.is_err());
 }
@@ -102,8 +95,7 @@ async fn memory_identity_failures_do_not_change_history() {
 #[tokio::test]
 async fn clear_preserves_file_and_audit_but_starts_fresh_history() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     store
         .append_messages(&id, vec![ChatMessage::user("old"), ChatMessage::assistant("answer")])
         .await
@@ -184,8 +176,7 @@ async fn credential_values_are_rejected_without_persistence_or_error_echo() {
 #[tokio::test]
 async fn resumed_session_with_persisted_credential_keeps_rejecting_turns() {
     let dir = temp_dir();
-    let store = SessionManager::new(&dir, None).unwrap();
-    let id = store.session_id.clone();
+    let (store, id) = new_session(&dir);
     store
         .append_messages(
             &id,

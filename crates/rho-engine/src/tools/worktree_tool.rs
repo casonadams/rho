@@ -147,10 +147,7 @@ impl EngineTool for WorktreeTool {
             Ok(a) => a,
             Err(e) => return Ok(e),
         };
-        Ok(match self.run(args).await {
-            Ok(text) => ToolResult::success(text),
-            Err(error) => ToolResult::error(error),
-        })
+        Ok(ToolResult::from_outcome(self.run(args).await))
     }
 
     fn concurrency_safe(&self, args: &serde_json::Value) -> bool {

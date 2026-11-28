@@ -104,11 +104,10 @@ async fn test_session_management_helpers() {
     let resume = CommandResult::ResumeSession {
         session_id: sid.clone(),
     };
-    assert!(
-        handle_session_manage_result(&resume, &mut session, &mut engine)
-            .await
-            .is_ok()
-    );
+    assert!(matches!(
+        handle_session_manage_result(&resume, &mut session, &mut engine).await,
+        Ok(true)
+    ));
     assert_eq!(session.resume_id.as_deref(), Some(sid.as_str()));
 }
 
@@ -121,69 +120,43 @@ async fn test_fork_and_clone_session() {
     assert!(clone_session(&session, &engine).await.is_ok());
 }
 
-#[tokio::test]
-async fn test_handle_session_manage_result_arms() {
-    let temp = rho_test_support::TestDir::new();
-    let (mut session, mut engine) = test_session_and_engine(&temp).await;
-    let sid = engine.session_manager.session_id.clone();
-
-    let res = handle_session_manage_result(
-        &CommandResult::ResumeSession { session_id: sid },
-        &mut session,
-        &mut engine,
-    )
-    .await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_manage_result(&CommandResult::OpenSessionSelector, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_manage_result(
-        &CommandResult::NameSession {
-            name: "test-sess".into(),
-        },
-        &mut session,
-        &mut engine,
-    )
-    .await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_manage_result(&CommandResult::Rewind { turn: 0 }, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_manage_result(&CommandResult::Exit, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(false)));
+fn capture_output(
+    session: &mut crate::repl::ReplSession,
+) -> tokio::sync::mpsc::UnboundedReceiver<crate::ui::interactive::UiEvent> {
+    let (renderer, events) = crate::repl::collecting_renderer();
+    session.renderer = renderer;
+    events
 }
 
+#[test_case(CommandResult::OpenSessionSelector, true; "open session selector")]
+#[test_case(CommandResult::NameSession { name: "test-sess".into() }, true; "name session")]
+#[test_case(CommandResult::Rewind { turn: 0 }, true; "rewind")]
+#[test_case(CommandResult::Exit, false; "unhandled result")]
 #[tokio::test]
-async fn name_session_reports_the_quoted_name_in_line_mode() {
+async fn test_handle_session_manage_result_arms(result: CommandResult, handled: bool) {
     let temp = rho_test_support::TestDir::new();
     let (mut session, mut engine) = test_session_and_engine(&temp).await;
-    let (renderer, mut events) = crate::repl::collecting_renderer();
-    session.renderer = renderer;
 
-    let res = handle_session_manage_result(
-        &CommandResult::NameSession { name: "custom".into() },
-        &mut session,
-        &mut engine,
-    )
-    .await;
-
-    assert!(matches!(res, Ok(true)));
-    assert!(crate::repl::collected_output(&mut events).contains("Session name: \"custom\""));
+    let res = handle_session_manage_result(&result, &mut session, &mut engine).await;
+    assert_eq!(res.ok(), Some(handled));
 }
 
+#[test_case(CommandResult::NameSession { name: "custom".into() }, "Session name: \"custom\""; "name session")]
+#[test_case(
+    CommandResult::Rewind { turn: 999 },
+    "Rewound context to Turn 999 (0 messages retained)";
+    "rewind"
+)]
 #[tokio::test]
-async fn rewind_reports_the_turn_and_retained_count_in_line_mode() {
+async fn session_manage_result_reports_its_outcome_in_line_mode(result: CommandResult, expected: &str) {
     let temp = rho_test_support::TestDir::new();
     let (mut session, mut engine) = test_session_and_engine(&temp).await;
-    let (renderer, mut events) = crate::repl::collecting_renderer();
-    session.renderer = renderer;
+    let mut events = capture_output(&mut session);
 
-    let res = handle_session_manage_result(&CommandResult::Rewind { turn: 999 }, &mut session, &mut engine).await;
+    let res = handle_session_manage_result(&result, &mut session, &mut engine).await;
 
     assert!(matches!(res, Ok(true)));
-    assert!(crate::repl::collected_output(&mut events).contains("Rewound context to Turn 999 (0 messages retained)"));
+    assert!(crate::repl::collected_output(&mut events).contains(expected));
 }
 
 #[tokio::test]
@@ -197,8 +170,7 @@ async fn resume_reports_a_missing_workspace_in_line_mode() {
     rho_harness_core::session::SessionManager::record_session_for_cwd(&session.config.sessions_dir, &workspace, &sid)
         .unwrap();
     std::fs::remove_dir_all(&workspace).unwrap();
-    let (renderer, mut events) = crate::repl::collecting_renderer();
-    session.renderer = renderer;
+    let mut events = capture_output(&mut session);
 
     let res = handle_session_manage_result(
         &CommandResult::ResumeSession { session_id: sid },
@@ -211,33 +183,18 @@ async fn resume_reports_a_missing_workspace_in_line_mode() {
     assert!(crate::repl::collected_output(&mut events).contains("no longer exists"));
 }
 
+#[test_case(CommandResult::Tree, true; "tree")]
+#[test_case(CommandResult::OpenTreeSelector, true; "open tree selector")]
+#[test_case(CommandResult::ForkSession { target: None, turn_or_node_id: None }, true; "fork session")]
+#[test_case(CommandResult::CloneSession, true; "clone session")]
+#[test_case(CommandResult::Exit, false; "unhandled result")]
 #[tokio::test]
-async fn test_handle_session_branching_result_arms() {
+async fn test_handle_session_branching_result_arms(result: CommandResult, handled: bool) {
     let temp = rho_test_support::TestDir::new();
     let (mut session, mut engine) = test_session_and_engine(&temp).await;
 
-    let res = handle_session_branching_result(&CommandResult::Tree, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_branching_result(&CommandResult::OpenTreeSelector, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_branching_result(
-        &CommandResult::ForkSession {
-            target: None,
-            turn_or_node_id: None,
-        },
-        &mut session,
-        &mut engine,
-    )
-    .await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_branching_result(&CommandResult::CloneSession, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(true)));
-
-    let res = handle_session_branching_result(&CommandResult::Exit, &mut session, &mut engine).await;
-    assert!(matches!(res, Ok(false)));
+    let res = handle_session_branching_result(&result, &mut session, &mut engine).await;
+    assert_eq!(res.ok(), Some(handled));
 }
 
 #[tokio::test]
@@ -376,22 +333,28 @@ async fn test_maybe_summarize_abandoned_and_branch_switch() {
     );
 }
 
-#[tokio::test]
-async fn abandoned_branch_without_assistant_turn_is_not_offered_a_summary() {
+async fn summarize_abandoned(
+    node: &TreeNodeData,
+    reader: &mut impl std::io::BufRead,
+    renderer: &TerminalRenderer,
+) -> (Option<String>, Vec<u8>) {
     let temp = rho_test_support::TestDir::new();
     let (_session, engine) = test_session_and_engine(&temp).await;
+    let mut writer = Vec::new();
+    let summary = super::dispatch::maybe_summarize_abandoned(&[node], &engine, reader, &mut writer, renderer).await;
+    (summary, writer)
+}
+
+fn assistant_turn(messages: Vec<rho_harness_core::model::ChatMessage>) -> TreeNodeData {
+    TreeNodeData::turn(TreeNodeKind::AssistantTurn, None, chrono::Utc::now(), messages)
+}
+
+#[tokio::test]
+async fn abandoned_branch_without_assistant_turn_is_not_offered_a_summary() {
     let user_node = TreeNodeData::turn(TreeNodeKind::UserTurn, None, chrono::Utc::now(), vec![]);
     let mut reader = std::io::Cursor::new(b"y\n".to_vec());
-    let mut writer = Vec::new();
 
-    let summary = super::dispatch::maybe_summarize_abandoned(
-        &[&user_node],
-        &engine,
-        &mut reader,
-        &mut writer,
-        &TerminalRenderer::default(),
-    )
-    .await;
+    let (summary, writer) = summarize_abandoned(&user_node, &mut reader, &TerminalRenderer::default()).await;
 
     assert_eq!(summary, None);
     assert!(writer.is_empty(), "no prompt is printed");
@@ -404,28 +367,13 @@ async fn abandoned_branch_without_assistant_turn_is_not_offered_a_summary() {
 #[test_case(b"\n", true; "empty answer")]
 #[tokio::test]
 async fn abandoned_branch_summary_follows_the_typed_answer(answer: &[u8], expect_summary: bool) {
-    let temp = rho_test_support::TestDir::new();
-    let (_session, engine) = test_session_and_engine(&temp).await;
-    let assistant_node = TreeNodeData::turn(
-        TreeNodeKind::AssistantTurn,
-        None,
-        chrono::Utc::now(),
-        vec![
-            rho_harness_core::model::ChatMessage::user("hello"),
-            rho_harness_core::model::ChatMessage::assistant("hi"),
-        ],
-    );
+    let assistant_node = assistant_turn(vec![
+        rho_harness_core::model::ChatMessage::user("hello"),
+        rho_harness_core::model::ChatMessage::assistant("hi"),
+    ]);
     let mut reader = std::io::Cursor::new(answer.to_vec());
-    let mut writer = Vec::new();
 
-    let summary = super::dispatch::maybe_summarize_abandoned(
-        &[&assistant_node],
-        &engine,
-        &mut reader,
-        &mut writer,
-        &TerminalRenderer::default(),
-    )
-    .await;
+    let (summary, writer) = summarize_abandoned(&assistant_node, &mut reader, &TerminalRenderer::default()).await;
 
     assert_eq!(summary.is_some(), expect_summary);
     assert_eq!(
@@ -452,25 +400,10 @@ impl std::io::BufRead for FailingReader {
 
 #[tokio::test]
 async fn a_summary_prompt_read_error_is_reported_and_skips_the_summary() {
-    let temp = rho_test_support::TestDir::new();
-    let (_session, engine) = test_session_and_engine(&temp).await;
     let (renderer, mut events) = crate::repl::collecting_renderer();
-    let assistant_node = TreeNodeData::turn(
-        TreeNodeKind::AssistantTurn,
-        None,
-        chrono::Utc::now(),
-        vec![rho_harness_core::model::ChatMessage::assistant("hi")],
-    );
-    let mut writer = Vec::new();
+    let assistant_node = assistant_turn(vec![rho_harness_core::model::ChatMessage::assistant("hi")]);
 
-    let summary = super::dispatch::maybe_summarize_abandoned(
-        &[&assistant_node],
-        &engine,
-        &mut FailingReader,
-        &mut writer,
-        &renderer,
-    )
-    .await;
+    let (summary, _) = summarize_abandoned(&assistant_node, &mut FailingReader, &renderer).await;
 
     assert_eq!(summary, None);
     let printed = crate::repl::collected_output(&mut events);
@@ -481,8 +414,7 @@ async fn a_summary_prompt_read_error_is_reported_and_skips_the_summary() {
 async fn a_failed_command_reports_its_error_and_keeps_the_session_going() {
     let temp = rho_test_support::TestDir::new();
     let (mut session, mut engine) = test_session_and_engine(&temp).await;
-    let (renderer, mut events) = crate::repl::collecting_renderer();
-    session.renderer = renderer;
+    let mut events = capture_output(&mut session);
 
     let logout = CommandResult::Logout {
         provider: Some("claude".to_string()),

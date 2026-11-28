@@ -4,82 +4,69 @@ use crate::ui::interactive::NullBackend;
 use crate::ui::interactive::{InputAction, ModalMode, TerminalController};
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-async fn setup_shortcut_harness() -> (
-    TerminalController<NullBackend>,
-    crate::repl::ReplSession,
-    crate::engine::AgentEngine,
-) {
-    let controller = crate::repl::test_controller();
-    let temp = rho_test_support::TestDir::new();
-    let config = rho_harness_core::config::Config {
-        config_dir: temp.to_path_buf(),
-        sessions_dir: temp.join("sessions"),
-        ..Default::default()
-    };
-    std::fs::create_dir_all(&config.sessions_dir).unwrap();
-    let auth = crate::auth::AuthStore::default();
-    let session = crate::repl::ReplSession::new(config, auth, None);
-    let engine = session.new_engine(None).await.unwrap();
-    (controller, session, engine)
+struct ShortcutHarness {
+    controller: TerminalController<NullBackend>,
+    session: crate::repl::ReplSession,
+    engine: crate::engine::AgentEngine,
+    last_escape_time: Option<std::time::Instant>,
+    batch: LiveBatch,
+    _temp: rho_test_support::TestDir,
+}
+
+impl ShortcutHarness {
+    async fn new() -> Self {
+        let temp = rho_test_support::TestDir::new();
+        std::fs::create_dir_all(temp.join("sessions")).unwrap();
+        let (session, engine) = crate::repl::test_session_and_engine(&temp).await;
+        Self {
+            controller: crate::repl::test_controller(),
+            session,
+            engine,
+            last_escape_time: None,
+            batch: LiveBatch::new(),
+            _temp: temp,
+        }
+    }
+
+    async fn act(&mut self, action: InputAction) {
+        let ctx = IdleShortcutContext {
+            controller: &mut self.controller,
+            session: &mut self.session,
+            engine: &mut self.engine,
+            last_escape_time: &mut self.last_escape_time,
+        };
+        handle_shortcut_action(action, ctx, &mut self.batch).await.unwrap();
+    }
 }
 
 #[tokio::test]
 async fn test_idle_shortcut_ctrl_c_clears_editor_without_opening_tree() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
-    controller.state_mut().editor_mut().set_text("draft message to clear");
-    let mut last_escape_time = None;
-    let mut batch = LiveBatch::new();
+    let mut h = ShortcutHarness::new().await;
+    h.controller.state_mut().editor_mut().set_text("draft message to clear");
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::Clear, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert_eq!(controller.state().editor().text(), "");
+    h.act(InputAction::Clear).await;
+    assert_eq!(h.controller.state().editor().text(), "");
 
-    let ctx2 = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::Clear, ctx2, &mut batch)
-        .await
-        .unwrap();
-    assert!(controller.state().active_modal().is_none() && last_escape_time.is_none());
+    h.act(InputAction::Clear).await;
+    assert!(h.controller.state().active_modal().is_none() && h.last_escape_time.is_none());
 }
 
 #[tokio::test]
 async fn test_idle_shortcut_double_escape_opens_tree_when_empty() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
-    let mut last_escape_time = None;
-    let mut batch = LiveBatch::new();
+    let mut h = ShortcutHarness::new().await;
 
-    let ctx1 = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::Cancel, ctx1, &mut batch)
-        .await
-        .unwrap();
-    assert!(last_escape_time.is_some() && controller.state().active_modal().is_none());
+    h.act(InputAction::Cancel).await;
+    assert!(h.last_escape_time.is_some() && h.controller.state().active_modal().is_none());
 
-    let ctx2 = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::Cancel, ctx2, &mut batch)
-        .await
-        .unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().title, "Conversation Tree");
+    h.act(InputAction::Cancel).await;
+    assert_eq!(h.controller.state().active_modal().unwrap().title, "Conversation Tree");
+}
+
+fn send_modal_key(
+    controller: &mut TerminalController<NullBackend>,
+    event: KeyEvent,
+) -> crate::repl::live::modal::ModalKeyResult {
+    super::super::modal::handle_modal_key(controller, event, &mut None).unwrap()
 }
 
 #[test]
@@ -97,40 +84,26 @@ fn test_modal_filter_ctrl_c_clears_query_and_esc_dismisses() {
 
     let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
     assert_eq!(
-        super::super::modal::handle_modal_key(&mut controller, ctrl_c, &mut None).unwrap(),
+        send_modal_key(&mut controller, ctrl_c),
         super::super::modal::ModalKeyResult::Handled
     );
     assert_eq!(controller.state().active_modal().unwrap().filter_query, "");
 
     let esc = KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE);
     assert_eq!(
-        super::super::modal::handle_modal_key(&mut controller, esc, &mut None).unwrap(),
+        send_modal_key(&mut controller, esc),
         super::super::modal::ModalKeyResult::Handled
     );
     assert!(controller.state().active_modal().is_none());
 }
 
-fn single_node_tree(id: &str) -> rho_harness_core::session::tree::SessionTree {
-    let mut tree = rho_harness_core::session::tree::SessionTree::new();
-    tree.add_node(rho_harness_core::session::tree::TreeNodeData {
-        id: id.into(),
-        parent_id: None,
-        timestamp: chrono::Utc::now(),
-        kind: rho_harness_core::session::tree::TreeNodeKind::UserTurn,
-        messages: vec![rho_harness_core::model::ChatMessage::user("test")],
-        label: None,
-        metadata: None,
-    });
-    tree
-}
-
-fn send_modal_key(controller: &mut TerminalController<NullBackend>, event: KeyEvent) {
-    let _ = super::super::modal::handle_modal_key(controller, event, &mut None).unwrap();
-}
-
 #[test]
 fn test_modal_tree_input_ctrl_c_clears_input_text() {
-    let tree = single_node_tree("node-100");
+    let tree = crate::repl::single_turn_tree(
+        "node-100",
+        None,
+        vec![rho_harness_core::model::ChatMessage::user("test")],
+    );
     let mut controller = crate::repl::test_controller();
     super::super::modal::open_tree_selector(&tree, &mut controller);
 
@@ -152,9 +125,9 @@ fn test_modal_tree_input_ctrl_c_clears_input_text() {
 
 #[tokio::test]
 async fn test_resume_session_does_not_deadlock_idle_step() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
+    let mut h = ShortcutHarness::new().await;
     let temp_dir = rho_test_support::TestDir::new();
-    session.config.sessions_dir = temp_dir.to_path_buf();
+    h.session.config.sessions_dir = temp_dir.to_path_buf();
     let mgr = rho_harness_core::session::SessionManager::new(&temp_dir, None).unwrap();
     let session_id = mgr.session_id.clone();
 
@@ -162,180 +135,81 @@ async fn test_resume_session_does_not_deadlock_idle_step() {
         crate::repl::input_reader::TerminalInputReader::spawn_with_events(vec![crossterm::event::Event::Key(
             KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE),
         )]);
-    let mut batch = LiveBatch::new();
 
     let modal_ctx = crate::repl::live::idle::modal_action::ModalActionContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
+        controller: &mut h.controller,
+        session: &mut h.session,
+        engine: &mut h.engine,
         input: &mut input,
     };
 
     let result = crate::repl::live::idle::modal_action::apply_modal_key_result(
         crate::repl::live::modal::ModalKeyResult::SessionSelected { session_id },
         modal_ctx,
-        &mut batch,
+        &mut h.batch,
     )
     .await
     .unwrap();
     assert!(result);
 
-    // Verify input is still readable and next event is processed without hanging
     let event = input.recv().await;
     assert!(event.is_some());
 }
 
 #[tokio::test]
 async fn test_idle_shortcut_ui_toggles() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
-    let mut last_escape_time = None;
-    let mut batch = LiveBatch::new();
+    let mut h = ShortcutHarness::new().await;
+    assert!(!h.controller.tools_expanded());
 
-    assert!(!controller.tools_expanded());
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ToggleExpandTools, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert!(controller.tools_expanded());
-    assert_eq!(controller.state().system_message(), Some("Tool output: expanded"));
+    h.act(InputAction::ToggleExpandTools).await;
+    assert!(h.controller.tools_expanded());
+    assert_eq!(h.controller.state().system_message(), Some("Tool output: expanded"));
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ToggleExpandTools, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert!(!controller.tools_expanded());
-    assert_eq!(controller.state().system_message(), Some("Tool output: collapsed"));
+    h.act(InputAction::ToggleExpandTools).await;
+    assert!(!h.controller.tools_expanded());
+    assert_eq!(h.controller.state().system_message(), Some("Tool output: collapsed"));
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ThinkingToggle, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert!(controller.hide_thinking());
-    assert_eq!(controller.state().system_message(), Some("Thinking blocks: hidden"));
+    h.act(InputAction::ThinkingToggle).await;
+    assert!(h.controller.hide_thinking());
+    assert_eq!(h.controller.state().system_message(), Some("Thinking blocks: hidden"));
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ThinkingToggle, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert!(!controller.hide_thinking());
-    assert_eq!(controller.state().system_message(), Some("Thinking blocks: visible"));
+    h.act(InputAction::ThinkingToggle).await;
+    assert!(!h.controller.hide_thinking());
+    assert_eq!(h.controller.state().system_message(), Some("Thinking blocks: visible"));
 }
 
 #[tokio::test]
 async fn test_idle_shortcut_model_selector() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
-    let mut last_escape_time = None;
-    let mut batch = LiveBatch::new();
+    let mut h = ShortcutHarness::new().await;
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ModelSelect, ctx, &mut batch)
-        .await
-        .unwrap();
-    assert_eq!(controller.state().active_modal().unwrap().title, "Select Model");
-    controller.state_mut().pop_modal();
+    h.act(InputAction::ModelSelect).await;
+    assert_eq!(h.controller.state().active_modal().unwrap().title, "Select Model");
+    h.controller.state_mut().pop_modal();
 }
 
 #[tokio::test]
 async fn test_idle_shortcut_model_cycle_and_auxiliary_actions() {
-    let (mut controller, mut session, mut engine) = setup_shortcut_harness().await;
-    let mut last_escape_time = None;
-    let mut batch = LiveBatch::new();
+    let mut h = ShortcutHarness::new().await;
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ModelCycleForward, ctx, &mut batch)
-        .await
-        .unwrap();
+    for action in [
+        InputAction::ModelCycleForward,
+        InputAction::ModelCycleBackward,
+        InputAction::ThinkingCycle,
+        InputAction::MessageCopy,
+    ] {
+        h.act(action).await;
+    }
 
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ModelCycleBackward, ctx, &mut batch)
-        .await
-        .unwrap();
-
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ThinkingCycle, ctx, &mut batch)
-        .await
-        .unwrap();
-
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::MessageCopy, ctx, &mut batch)
-        .await
-        .unwrap();
-
-    let _ = controller.push_transcript_item(crate::ui::interactive::TranscriptItem::AssistantText(
-        "assistant message to copy".into(),
-    ));
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::MessageCopy, ctx, &mut batch)
-        .await
-        .unwrap();
-
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::ClipboardPasteImage, ctx, &mut batch)
-        .await
-        .unwrap();
-
-    let ctx = IdleShortcutContext {
-        controller: &mut controller,
-        session: &mut session,
-        engine: &mut engine,
-        last_escape_time: &mut last_escape_time,
-    };
-    handle_shortcut_action(InputAction::Ignore, ctx, &mut batch)
-        .await
-        .unwrap();
+    let _ = h
+        .controller
+        .push_transcript_item(crate::ui::interactive::TranscriptItem::AssistantText(
+            "assistant message to copy".into(),
+        ));
+    for action in [
+        InputAction::MessageCopy,
+        InputAction::ClipboardPasteImage,
+        InputAction::Ignore,
+    ] {
+        h.act(action).await;
+    }
 }

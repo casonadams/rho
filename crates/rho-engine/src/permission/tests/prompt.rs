@@ -1,6 +1,7 @@
 use crate::permission::prompt::build_permission_prompt;
 use rho_harness_core::presentation::OptionLayout;
 use serde_json::json;
+use test_case::test_case;
 
 #[test]
 fn test_build_permission_prompt_layout_and_labels() {
@@ -13,20 +14,23 @@ fn test_build_permission_prompt_layout_and_labels() {
     assert_eq!(labels, ["Allow", "Edit", "Always", "Deny"]);
 }
 
-#[test]
-fn test_build_permission_prompt_with_notice_order() {
-    let args = json!({"command": "mkdir /tmp/test && rm -rf /tmp/test"});
-    let prompt = build_permission_prompt(
-        "bash",
-        &args,
-        &[],
-        Some("Combines safe directory creation with destructive directory deletion"),
-        None,
-    );
-    assert_eq!(
-        prompt.body,
-        "Tool: bash\nNotice: Combines safe directory creation with destructive directory deletion\n\n\x1b[2mmkdir /tmp/test &&\n  rm -rf /tmp/test\x1b[0m\n"
-    );
+#[test_case(
+    "mkdir /tmp/test && rm -rf /tmp/test",
+    "Combines safe directory creation with destructive directory deletion",
+    None,
+    "Tool: bash\nNotice: Combines safe directory creation with destructive directory deletion\n\n\x1b[2mmkdir /tmp/test &&\n  rm -rf /tmp/test\x1b[0m\n";
+    "notice order"
+)]
+#[test_case(
+    "git push origin main",
+    "Pushes local commits to remote repository",
+    Some("Modifies remote repository state"),
+    "Tool: bash\nNotice: Pushes local commits to remote repository\nRisk: Modifies remote repository state\n\n\x1b[2mgit push origin main\x1b[0m\n";
+    "notice and risk"
+)]
+fn test_build_permission_prompt_with_notice(command: &str, notice: &str, risk: Option<&str>, body: &str) {
+    let prompt = build_permission_prompt("bash", &json!({ "command": command }), &[], Some(notice), risk);
+    assert_eq!(prompt.body, body);
 }
 
 #[test]
@@ -42,22 +46,6 @@ fn test_build_permission_prompt_with_evaluator() {
     );
     assert_eq!(prompt.title, "Permission Required [Guard]");
     assert!(prompt.body.contains("Notice: Flagged by Guard decision model"));
-}
-
-#[test]
-fn test_build_permission_prompt_with_notice_and_risk() {
-    let args = json!({"command": "git push origin main"});
-    let prompt = build_permission_prompt(
-        "bash",
-        &args,
-        &[],
-        Some("Pushes local commits to remote repository"),
-        Some("Modifies remote repository state"),
-    );
-    assert_eq!(
-        prompt.body,
-        "Tool: bash\nNotice: Pushes local commits to remote repository\nRisk: Modifies remote repository state\n\n\x1b[2mgit push origin main\x1b[0m\n"
-    );
 }
 
 #[test]

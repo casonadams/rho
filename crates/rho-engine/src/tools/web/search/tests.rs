@@ -5,6 +5,77 @@ use super::result::{SearchResult, deduplicate_results};
 use super::*;
 use test_case::test_case;
 
+const BRAVE_HTML: &str = r#"
+    <div class="snippet" data-type="web">
+        <a href="https://example.com/rust">
+            <div class="title">Rust Programming</div>
+        </a>
+        <div class="content">A systems language that empowers everyone.</div>
+    </div>
+"#;
+
+const YAHOO_HTML: &str = r#"
+    <div class="algo-sr">
+        <h3><a href="https://r.search.yahoo.com/_ylt=.../RU=https%3a%2f%2fdocs.rs%2f/RK=2/...">Docs.rs</a></h3>
+        <div class="compText">Documentation for crates in Rust.</div>
+    </div>
+"#;
+
+const DDG_LITE_HTML: &str = r#"
+    <table>
+        <tr>
+            <td><a class="result-link" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fwww.rust-lang.org%2F">Rust Language</a></td>
+        </tr>
+        <tr>
+            <td class="result-snippet">A language empowering everyone to build reliable software.</td>
+        </tr>
+    </table>
+"#;
+
+#[test_case(brave::parse_brave_html, BRAVE_HTML, "Rust Programming", "https://example.com/rust", "systems language"; "brave")]
+#[test_case(yahoo::parse_yahoo_html, YAHOO_HTML, "Docs.rs", "https://docs.rs/", "Documentation"; "yahoo")]
+#[test_case(ddg_lite::parse_ddg_lite_html, DDG_LITE_HTML, "Rust Language", "https://www.rust-lang.org/", "reliable software"; "ddg lite")]
+fn engine_pages_parse_to_title_url_and_snippet(
+    parse: fn(&str) -> Vec<SearchResult>,
+    html: &str,
+    title: &str,
+    url: &str,
+    snippet: &str,
+) {
+    let res = parse(html);
+    assert_eq!(res.len(), 1);
+    assert_eq!(res[0].title, title);
+    assert_eq!(res[0].url, url);
+    assert!(res[0].abstract_text.contains(snippet), "{}", res[0].abstract_text);
+}
+
+fn ddg_lite_url(query: &str, recency: Option<WebSearchRecency>) -> String {
+    ddg_lite::ddg_lite_search_url(query, "us-en", recency)
+}
+
+#[test_case(brave::brave_search_url, None, "https://search.brave.com/search?q=rust%20lang&source=web"; "brave any time")]
+#[test_case(brave::brave_search_url, Some(WebSearchRecency::Day), "https://search.brave.com/search?q=rust%20lang&source=web&tf=pd"; "brave day")]
+#[test_case(brave::brave_search_url, Some(WebSearchRecency::Week), "https://search.brave.com/search?q=rust%20lang&source=web&tf=pw"; "brave week")]
+#[test_case(brave::brave_search_url, Some(WebSearchRecency::Month), "https://search.brave.com/search?q=rust%20lang&source=web&tf=pm"; "brave month")]
+#[test_case(brave::brave_search_url, Some(WebSearchRecency::Year), "https://search.brave.com/search?q=rust%20lang&source=web&tf=py"; "brave year")]
+#[test_case(yahoo::yahoo_search_url, None, "https://search.yahoo.com/search?p=rust%20lang"; "yahoo any time")]
+#[test_case(yahoo::yahoo_search_url, Some(WebSearchRecency::Day), "https://search.yahoo.com/search?p=rust%20lang&age=1d"; "yahoo day")]
+#[test_case(yahoo::yahoo_search_url, Some(WebSearchRecency::Week), "https://search.yahoo.com/search?p=rust%20lang&age=1w"; "yahoo week")]
+#[test_case(yahoo::yahoo_search_url, Some(WebSearchRecency::Month), "https://search.yahoo.com/search?p=rust%20lang&age=1m"; "yahoo month")]
+#[test_case(yahoo::yahoo_search_url, Some(WebSearchRecency::Year), "https://search.yahoo.com/search?p=rust%20lang&age=1y"; "yahoo year")]
+#[test_case(ddg_lite_url, None, "https://lite.duckduckgo.com/lite/?q=rust%20lang&kl=us%2Den"; "ddg lite any time")]
+#[test_case(ddg_lite_url, Some(WebSearchRecency::Day), "https://lite.duckduckgo.com/lite/?q=rust%20lang&kl=us%2Den&df=d"; "ddg lite day")]
+#[test_case(ddg_lite_url, Some(WebSearchRecency::Week), "https://lite.duckduckgo.com/lite/?q=rust%20lang&kl=us%2Den&df=w"; "ddg lite week")]
+#[test_case(ddg_lite_url, Some(WebSearchRecency::Month), "https://lite.duckduckgo.com/lite/?q=rust%20lang&kl=us%2Den&df=m"; "ddg lite month")]
+#[test_case(ddg_lite_url, Some(WebSearchRecency::Year), "https://lite.duckduckgo.com/lite/?q=rust%20lang&kl=us%2Den&df=y"; "ddg lite year")]
+fn engine_urls_carry_the_query_and_recency(
+    url_for: fn(&str, Option<WebSearchRecency>) -> String,
+    recency: Option<WebSearchRecency>,
+    expected: &str,
+) {
+    assert_eq!(url_for("rust lang", recency), expected);
+}
+
 #[test_case("https://www.github.com/path", Some("github.com"); "url with www and path")]
 #[test_case("http://docs.rs:443", Some("docs.rs"); "url with port")]
 #[test_case("-www.bad-site.org/", Some("bad-site.org"); "blocked prefix")]

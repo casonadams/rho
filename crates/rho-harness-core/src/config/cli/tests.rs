@@ -1,4 +1,5 @@
 use super::*;
+use test_case::test_case;
 
 #[test]
 fn test_cli_parsing_prompt() {
@@ -7,28 +8,15 @@ fn test_cli_parsing_prompt() {
     assert_eq!(cli.prompt.as_deref(), Some("fix bug in auth"));
 }
 
-#[test]
-fn test_cli_parsing_subcommand() {
-    let args = vec!["rho", "login", "anthropic"];
+#[test_case(&["rho", "login", "anthropic"], "anthropic", false; "subcommand")]
+#[test_case(&["rho", "login", "gemini", "--key-stdin"], "gemini", true; "key stdin")]
+fn test_cli_parsing_login(args: &[&str], provider: &str, key_stdin: bool) {
     let cli = Cli::try_parse_from(args).unwrap();
     assert_eq!(
         cli.command,
         Some(Commands::Login {
-            provider: Some("anthropic".to_string()),
-            key_stdin: false,
-        })
-    );
-}
-
-#[test]
-fn test_cli_parsing_login_key_stdin() {
-    let args = vec!["rho", "login", "gemini", "--key-stdin"];
-    let cli = Cli::try_parse_from(args).unwrap();
-    assert_eq!(
-        cli.command,
-        Some(Commands::Login {
-            provider: Some("gemini".to_string()),
-            key_stdin: true,
+            provider: Some(provider.to_string()),
+            key_stdin,
         })
     );
 }

@@ -5,8 +5,6 @@ use rho::config::Config;
 use rho::engine::eval::mock::{MockEngineConfig, mock_engine};
 use rho::engine::runner::TurnRequest;
 use rho::presentation::{RecordingSink, StructuredPresenter};
-use rho_engine::provider::adapter::{MockAdapter, ModelStreamEvent};
-use rho_harness_core::model::{ToolCall, ToolFunction};
 use serde_json::json;
 use std::sync::Arc;
 use test_case::test_case;
@@ -21,12 +19,7 @@ async fn run_read_turn(
     read_path: &str,
     final_text: &str,
 ) -> rho_harness_core::error::Result<rho_engine::engine::runner::TurnOutput> {
-    let model = Arc::new(MockAdapter::default());
-    model.add_turn(vec![Ok(ModelStreamEvent::ToolCall(ToolCall::new(
-        "call_1",
-        ToolFunction::new("read", json!({"path": read_path})),
-    )))]);
-    model.add_turn(vec![Ok(ModelStreamEvent::Text(final_text.to_string()))]);
+    let model = crate::tool_then_text_model("read", json!({"path": read_path}), final_text);
 
     let config = Config::default();
     let built_in_tools = rho_engine::tools::build_builtin_tools(workspace, &config, None).ok();

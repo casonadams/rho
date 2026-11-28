@@ -302,35 +302,35 @@ fn merge_nested<T: Clone>(dst: &mut Option<T>, src: &Option<T>, merge_fn: fn(&mu
     }
 }
 
+macro_rules! merge_opt_fields {
+    ($config:expr, $other:expr, $($field:ident),+ $(,)?) => {
+        $(
+            merge_opt(&mut $config.$field, &$other.$field);
+        )+
+    };
+}
+
 impl PromptUiConfig {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.prefix, &other.prefix);
-        merge_opt(&mut self.show_version, &other.show_version);
-        merge_opt(&mut self.divider_label, &other.divider_label);
-        merge_opt(&mut self.divider_style, &other.divider_style);
+        merge_opt_fields!(self, other, prefix, show_version, divider_label, divider_style);
     }
 }
 
 impl PathSegmentOptions {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.abbreviate, &other.abbreviate);
-        merge_opt(&mut self.max_length, &other.max_length);
+        merge_opt_fields!(self, other, abbreviate, max_length);
     }
 }
 
 impl GitSegmentOptions {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.show_branch, &other.show_branch);
-        merge_opt(&mut self.show_staged, &other.show_staged);
-        merge_opt(&mut self.show_unstaged, &other.show_unstaged);
-        merge_opt(&mut self.show_untracked, &other.show_untracked);
+        merge_opt_fields!(self, other, show_branch, show_staged, show_unstaged, show_untracked);
     }
 }
 
 impl ModelSegmentOptions {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.show_thinking_level, &other.show_thinking_level);
-        merge_opt(&mut self.short_name, &other.short_name);
+        merge_opt_fields!(self, other, show_thinking_level, short_name);
         for (k, v) in &other.names {
             self.names.insert(k.clone(), v.clone());
         }
@@ -339,8 +339,7 @@ impl ModelSegmentOptions {
 
 impl TimeSegmentOptions {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.format, &other.format);
-        merge_opt(&mut self.show_seconds, &other.show_seconds);
+        merge_opt_fields!(self, other, format, show_seconds);
     }
 }
 
@@ -355,14 +354,18 @@ impl StatusBarSegmentOptions {
 
 impl StatusBarConfig {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.preset, &other.preset);
-        merge_opt(&mut self.separator, &other.separator);
-        merge_opt(&mut self.icons, &other.icons);
-        merge_opt(&mut self.transparent, &other.transparent);
-        merge_opt(&mut self.compact_thinking_level, &other.compact_thinking_level);
-        merge_opt(&mut self.context_line, &other.context_line);
-        merge_opt(&mut self.left, &other.left);
-        merge_opt(&mut self.right, &other.right);
+        merge_opt_fields!(
+            self,
+            other,
+            preset,
+            separator,
+            icons,
+            transparent,
+            compact_thinking_level,
+            context_line,
+            left,
+            right,
+        );
         merge_nested(
             &mut self.segment_options,
             &other.segment_options,
@@ -373,18 +376,8 @@ impl StatusBarConfig {
 
 impl DisplayUiConfig {
     pub fn merge(&mut self, other: &Self) {
-        merge_opt(&mut self.show_token_usage, &other.show_token_usage);
-        merge_opt(&mut self.show_turn_time, &other.show_turn_time);
-        merge_opt(&mut self.cache_miss_marker, &other.cache_miss_marker);
+        merge_opt_fields!(self, other, show_token_usage, show_turn_time, cache_miss_marker);
     }
-}
-
-macro_rules! merge_opt_fields {
-    ($config:expr, $other:expr, $($field:ident),+ $(,)?) => {
-        $(
-            merge_opt(&mut $config.$field, &$other.$field);
-        )+
-    };
 }
 
 impl UiConfig {

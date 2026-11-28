@@ -300,17 +300,6 @@ async fn shutdown_gives_up_on_a_server_that_never_answers() {
     );
 }
 
-impl Fixture {
-    fn params(&self, method: &str) -> Vec<Value> {
-        let params = self.launcher.params.lock().unwrap();
-        params
-            .iter()
-            .filter(|(m, _)| m == method)
-            .map(|(_, p)| p.clone())
-            .collect()
-    }
-}
-
 #[cfg(unix)]
 #[tokio::test(start_paused = true)]
 async fn one_file_reached_by_two_spellings_is_one_document() {
@@ -377,7 +366,7 @@ async fn did_save_follows_the_servers_save_capability(options: FakeOptions, sent
         .unwrap();
     fixture.client.did_save(&fixture.lib(), "fn a() {}\n").await.unwrap();
     fixture.settle().await;
-    let saves = fixture.params("textDocument/didSave");
+    let saves = fixture.launcher.params_for("textDocument/didSave");
     assert_eq!(saves.len(), usize::from(sent));
     assert!(saves.iter().all(|p| p.get("text").is_some() == with_text), "{saves:?}");
 }

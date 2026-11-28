@@ -257,35 +257,32 @@ fn format_scroll_indicator(dimmed: Style, current_line: usize, total_lines: usiz
     format!("  {dimmed}↑/↓ scroll (line {current_line}/{total_lines}){dimmed:#}")
 }
 
+fn indented_window(wrapped: Vec<String>, skip: usize, visible: usize, footer: String) -> Vec<String> {
+    let mut lines: Vec<String> = wrapped
+        .into_iter()
+        .skip(skip)
+        .take(visible)
+        .map(|l| format!("  {l}"))
+        .collect();
+    lines.push(footer);
+    lines
+}
+
 fn render_scrollable_body_lines(wrapped: Vec<String>, body_scroll: usize, space: usize, theme: &Theme) -> Vec<String> {
     let total = wrapped.len();
     if space == 1 {
         return vec![format_scroll_indicator(theme.dimmed, 1, total)];
     }
     let visible_count = space - 1;
-    let max_scroll = total.saturating_sub(visible_count);
-    let scroll = body_scroll.min(max_scroll);
-    let mut lines: Vec<String> = wrapped
-        .into_iter()
-        .skip(scroll)
-        .take(visible_count)
-        .map(|l| format!("  {l}"))
-        .collect();
-    lines.push(format_scroll_indicator(theme.dimmed, scroll + 1, total));
-    lines
+    let scroll = body_scroll.min(total.saturating_sub(visible_count));
+    let indicator = format_scroll_indicator(theme.dimmed, scroll + 1, total);
+    indented_window(wrapped, scroll, visible_count, indicator)
 }
 
 fn render_vertical_omission_lines(wrapped: Vec<String>, space: usize, theme: &Theme) -> Vec<String> {
-    let total = wrapped.len();
-    if space == 1 {
-        vec![format_omission_line(theme.dimmed, total)]
-    } else {
-        let visible = space - 1;
-        let omitted = total - visible;
-        let mut lines: Vec<String> = wrapped.into_iter().take(visible).map(|l| format!("  {l}")).collect();
-        lines.push(format_omission_line(theme.dimmed, omitted));
-        lines
-    }
+    let visible = space - 1;
+    let omission = format_omission_line(theme.dimmed, wrapped.len() - visible);
+    indented_window(wrapped, 0, visible, omission)
 }
 
 fn render_in_input_body(modal: &ModalState, theme: &Theme, inner_width: usize, space: usize) -> Vec<String> {

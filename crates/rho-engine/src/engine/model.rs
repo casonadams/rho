@@ -123,8 +123,7 @@ mod tests {
     use super::*;
     use crate::engine::eval::mock::{MockEngineConfig, mock_engine};
     use crate::provider::adapter::{FinishReason, MockAdapter, ModelStreamEvent};
-    use crate::provider::{DiscoveredModel, ProviderModels};
-    use crate::test_support::{TestDir, serve_http};
+    use crate::test_support::{TestDir, catalog_with, serve_http};
     use std::sync::Arc;
 
     const MODEL: &str = "inkling-2-mini:latest";
@@ -137,13 +136,7 @@ mod tests {
     }
 
     fn catalog_with_trained_window() -> ModelCatalog {
-        let catalog = ModelCatalog::default();
-        let model = DiscoveredModel {
-            context_tokens: Some(1_048_576),
-            ..DiscoveredModel::new(MODEL, "inkling", "1M ctx")
-        };
-        catalog.set("local", ProviderModels::Ready(vec![model]));
-        catalog
+        catalog_with("local", MODEL, 1_048_576)
     }
 
     fn ps_body(context_length: usize) -> String {

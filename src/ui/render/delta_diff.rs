@@ -254,21 +254,25 @@ mod tests {
     use crate::ui::block::strip_ansi;
     use crate::ui::render::diff::{EntryDiffInput, format_entry_diff};
 
-    #[test]
-    fn delta_diff_syntax_highlights_rust_and_adds_word_emphasis() {
+    fn delta_diff(old_text: &str, new_text: &str, start_line: Option<usize>, lang: Option<&str>) -> String {
         let theme = Theme {
             delta_diffs: true,
             ..Theme::default()
         };
-        let rendered = format_entry_diff(EntryDiffInput {
+        format_entry_diff(EntryDiffInput {
             idx: 0,
             total: 1,
-            old_text: "let count = 1;",
-            new_text: "let count = 42;",
+            old_text,
+            new_text,
             theme: &theme,
-            start_line: Some(10),
-            lang: Some("rs"),
-        });
+            start_line,
+            lang,
+        })
+    }
+
+    #[test]
+    fn delta_diff_syntax_highlights_rust_and_adds_word_emphasis() {
+        let rendered = delta_diff("let count = 1;", "let count = 42;", Some(10), Some("rs"));
         assert!(rendered.contains("\x1b[48;2;58;24;28m"), "minus bg:\n{rendered:?}");
         assert!(
             rendered.contains("\x1b[48;2;104;34;40m"),
@@ -287,21 +291,9 @@ mod tests {
 
     #[test]
     fn a_huge_single_line_delta_edit_tints_whole_lines_without_word_emphasis() {
-        let theme = Theme {
-            delta_diffs: true,
-            ..Theme::default()
-        };
         let old: String = (0..6_000).map(|i| format!("a{i}=f({i},b{i});")).collect();
         let new: String = (0..6_000).map(|i| format!("a{i}=g({},b{i});", i * 7 % 13)).collect();
-        let rendered = format_entry_diff(EntryDiffInput {
-            idx: 0,
-            total: 1,
-            old_text: &old,
-            new_text: &new,
-            theme: &theme,
-            start_line: None,
-            lang: None,
-        });
+        let rendered = delta_diff(&old, &new, None, None);
         assert!(rendered.contains("\x1b[48;2;58;24;28m") && rendered.contains("\x1b[48;2;22;52;32m"));
         assert!(!rendered.contains("\x1b[48;2;104;34;40m") && !rendered.contains("\x1b[48;2;34;92;52m"));
         let plain = strip_ansi(&rendered);
@@ -310,19 +302,12 @@ mod tests {
 
     #[test]
     fn delta_diff_preserves_equal_context_lines_in_multiline_edits() {
-        let theme = Theme {
-            delta_diffs: true,
-            ..Theme::default()
-        };
-        let rendered = format_entry_diff(EntryDiffInput {
-            idx: 0,
-            total: 1,
-            old_text: "fn a() {}\nlet x = 1;\nfn b() {}",
-            new_text: "fn a() {}\nlet x = 2;\nfn b() {}",
-            theme: &theme,
-            start_line: Some(1),
-            lang: Some("rs"),
-        });
+        let rendered = delta_diff(
+            "fn a() {}\nlet x = 1;\nfn b() {}",
+            "fn a() {}\nlet x = 2;\nfn b() {}",
+            Some(1),
+            Some("rs"),
+        );
         let plain = strip_ansi(&rendered);
         let lines: Vec<&str> = plain.lines().collect();
         assert_eq!(lines.len(), 4, "got:\n{plain}");

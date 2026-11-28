@@ -2,6 +2,8 @@ use super::base_input;
 use crate::ui::block::visible_width;
 use crate::ui::interactive::layout::{InteractiveLayout, LayoutInput, layout};
 use crate::ui::interactive::{Activity, EditorState, FooterState, ModalMode, ModalState};
+use rho_harness_core::config::{ContextLineMode, DividerStyle, PromptUiConfig, StatusBarConfig};
+use rho_test_support::assert_mentions;
 use test_case::test_case;
 
 fn render(editor: &EditorState, footer: &FooterState, modal: Option<&ModalState>, width: usize) -> InteractiveLayout {
@@ -10,6 +12,25 @@ fn render(editor: &EditorState, footer: &FooterState, modal: Option<&ModalState>
         terminal_width: width,
         ..base_input(editor, footer)
     })
+}
+
+fn render_footer(footer: &FooterState, width: usize) -> InteractiveLayout {
+    render(&EditorState::default(), footer, None, width)
+}
+
+fn context_line_footer(percent: f64, mode: ContextLineMode, divider_style: Option<DividerStyle>) -> FooterState {
+    FooterState {
+        context_percent: Some(percent),
+        prompt_config: divider_style.map(|style| PromptUiConfig {
+            divider_style: Some(style),
+            ..PromptUiConfig::default()
+        }),
+        status_bar_config: Some(StatusBarConfig {
+            context_line: Some(mode),
+            ..StatusBarConfig::default()
+        }),
+        ..FooterState::default()
+    }
 }
 
 fn footer_with_thinking(level: Option<&str>) -> FooterState {
@@ -33,7 +54,7 @@ fn border_colors_follow_thinking_level_and_bash_mode() {
     ];
 
     for (level, expected_style) in levels {
-        let layout = render(&EditorState::default(), &footer_with_thinking(level), None, 10);
+        let layout = render_footer(&footer_with_thinking(level), 10);
         assert!(layout.top_divider.starts_with(expected_style));
         assert!(layout.bottom_divider.starts_with(expected_style));
     }
@@ -52,7 +73,7 @@ fn top_divider_shows_name_and_version_when_label_enabled() {
         show_label: true,
         ..FooterState::default()
     };
-    let layout = render(&EditorState::default(), &footer, None, 25);
+    let layout = render_footer(&footer, 25);
 
     let stripped = visible_width(&layout.top_divider);
     assert_eq!(stripped, 25, "divider must stay exactly one terminal row wide");
@@ -60,7 +81,7 @@ fn top_divider_shows_name_and_version_when_label_enabled() {
     assert!(layout.top_divider.contains(label));
     assert!(layout.bottom_divider.contains('─') && !layout.bottom_divider.contains("rho"));
 
-    let wide = render(&EditorState::default(), &footer, None, 80);
+    let wide = render_footer(&footer, 80);
     assert_eq!(visible_width(&wide.top_divider), 80);
     assert!(wide.top_divider.contains(rho_harness_core::build_info::divider_label()));
 }
@@ -68,14 +89,14 @@ fn top_divider_shows_name_and_version_when_label_enabled() {
 #[test_case(25; "wide")]
 #[test_case(6; "narrow")]
 fn top_divider_without_label_fills_the_width(width: usize) {
-    let layout = render(&EditorState::default(), &FooterState::default(), None, width);
+    let layout = render_footer(&FooterState::default(), width);
     assert_eq!(visible_width(&layout.top_divider), width);
     assert!(!layout.top_divider.contains("rho"));
 }
 
 #[test]
 fn top_divider_without_label_is_plain_dashes() {
-    let layout = render(&EditorState::default(), &FooterState::default(), None, 25);
+    let layout = render_footer(&FooterState::default(), 25);
     assert_eq!(layout.top_divider.matches('─').count(), 25);
 }
 
@@ -107,7 +128,7 @@ fn top_divider_busy_renders_spinner_and_activity_matching_thinking_color() {
         show_label: true,
         ..FooterState::default()
     };
-    let layout = render(&EditorState::default(), &footer, None, 60);
+    let layout = render_footer(&footer, 60);
 
     assert!(layout.top_divider.starts_with("\x1b[36m"));
     assert!(layout.top_divider.contains("working"));
@@ -130,20 +151,13 @@ fn top_divider_busy_degrades_with_width(width: usize, present: &[&str], absent: 
         show_label: true,
         ..FooterState::default()
     };
-    let layout = render(&EditorState::default(), &footer, None, width);
-    for needle in present {
-        assert!(layout.top_divider.contains(needle), "missing {needle:?}");
-    }
-    for needle in absent {
-        assert!(!layout.top_divider.contains(needle), "unexpectedly has {needle:?}");
-    }
+    let layout = render_footer(&footer, width);
+    assert_mentions(&layout.top_divider, present, absent);
     assert_eq!(visible_width(&layout.top_divider), width);
 }
 
 #[test]
 fn prompt_show_version_false_omits_version_label() {
-    use rho_harness_core::config::PromptUiConfig;
-
     let footer = FooterState {
         show_label: true,
         prompt_config: Some(PromptUiConfig {
@@ -152,15 +166,13 @@ fn prompt_show_version_false_omits_version_label() {
         }),
         ..FooterState::default()
     };
-    let layout = render(&EditorState::default(), &footer, None, 60);
+    let layout = render_footer(&footer, 60);
     assert_eq!(visible_width(&layout.top_divider), 60);
     assert!(!layout.top_divider.contains("rho"));
 }
 
 #[test]
 fn prompt_divider_label_renders_custom_unicode_glyph_with_exact_width() {
-    use rho_harness_core::config::PromptUiConfig;
-
     let idle_footer = FooterState {
         show_label: true,
         prompt_config: Some(PromptUiConfig {
@@ -170,7 +182,7 @@ fn prompt_divider_label_renders_custom_unicode_glyph_with_exact_width() {
         }),
         ..FooterState::default()
     };
-    let idle = render(&EditorState::default(), &idle_footer, None, 40);
+    let idle = render_footer(&idle_footer, 40);
     assert_eq!(visible_width(&idle.top_divider), 40);
     assert!(idle.top_divider.contains(" ϱ ───"));
     assert!(!idle.top_divider.contains("rho"));
@@ -179,7 +191,7 @@ fn prompt_divider_label_renders_custom_unicode_glyph_with_exact_width() {
         activity: Activity::Working,
         ..idle_footer
     };
-    let busy = render(&EditorState::default(), &busy_footer, None, 40);
+    let busy = render_footer(&busy_footer, 40);
     assert_eq!(visible_width(&busy.top_divider), 40);
     assert!(busy.top_divider.contains("working"));
     assert!(busy.top_divider.contains(" ϱ ───"));
@@ -187,8 +199,6 @@ fn prompt_divider_label_renders_custom_unicode_glyph_with_exact_width() {
 
 #[test]
 fn divider_style_dim_and_none_behave_cleanly() {
-    use rho_harness_core::config::{DividerStyle, PromptUiConfig};
-
     let dim_footer = FooterState {
         thinking_level: Some("high".into()),
         prompt_config: Some(PromptUiConfig {
@@ -197,7 +207,7 @@ fn divider_style_dim_and_none_behave_cleanly() {
         }),
         ..FooterState::default()
     };
-    let dim_layout = render(&EditorState::default(), &dim_footer, None, 20);
+    let dim_layout = render_footer(&dim_footer, 20);
     assert!(dim_layout.top_divider.starts_with("\x1b[2m"));
 
     let none_footer = FooterState {
@@ -207,7 +217,7 @@ fn divider_style_dim_and_none_behave_cleanly() {
         }),
         ..FooterState::default()
     };
-    let none_layout = render(&EditorState::default(), &none_footer, None, 20);
+    let none_layout = render_footer(&none_footer, 20);
     assert_eq!(none_layout.top_divider, "");
     assert_eq!(none_layout.bottom_divider, "");
     assert!(none_layout.cursor_row() < none_layout.height());
@@ -216,18 +226,12 @@ fn divider_style_dim_and_none_behave_cleanly() {
 #[test]
 fn context_line_embedded_renders_percentage_and_window_in_bottom_divider() {
     use crate::ui::block::strip_ansi;
-    use rho_harness_core::config::{ContextLineMode, StatusBarConfig};
 
     let footer = FooterState {
-        context_percent: Some(42.0),
         context_window: 200_000,
-        status_bar_config: Some(StatusBarConfig {
-            context_line: Some(ContextLineMode::Embedded),
-            ..StatusBarConfig::default()
-        }),
-        ..FooterState::default()
+        ..context_line_footer(42.0, ContextLineMode::Embedded, None)
     };
-    let layout = render(&EditorState::default(), &footer, None, 40);
+    let layout = render_footer(&footer, 40);
     assert_eq!(visible_width(&layout.bottom_divider), 40);
     let plain = strip_ansi(&layout.bottom_divider);
     assert!(plain.contains("42% / 200k"), "got {plain:?}");
@@ -235,21 +239,8 @@ fn context_line_embedded_renders_percentage_and_window_in_bottom_divider() {
 
 #[test]
 fn context_line_annotated_with_divider_style_none_ends_with_ansi_reset() {
-    use rho_harness_core::config::{ContextLineMode, DividerStyle, PromptUiConfig, StatusBarConfig};
-
-    let footer = FooterState {
-        context_percent: Some(42.0),
-        prompt_config: Some(PromptUiConfig {
-            divider_style: Some(DividerStyle::None),
-            ..PromptUiConfig::default()
-        }),
-        status_bar_config: Some(StatusBarConfig {
-            context_line: Some(ContextLineMode::Annotated),
-            ..StatusBarConfig::default()
-        }),
-        ..FooterState::default()
-    };
-    let layout = render(&EditorState::default(), &footer, None, 40);
+    let footer = context_line_footer(42.0, ContextLineMode::Annotated, Some(DividerStyle::None));
+    let layout = render_footer(&footer, 40);
     assert_eq!(visible_width(&layout.bottom_divider), 40);
     assert!(
         layout.bottom_divider.ends_with("\x1b[0m"),
@@ -260,21 +251,8 @@ fn context_line_annotated_with_divider_style_none_ends_with_ansi_reset() {
 
 #[test]
 fn context_line_percentage_with_divider_style_dim_distinguishes_used_and_rest() {
-    use rho_harness_core::config::{ContextLineMode, DividerStyle, PromptUiConfig, StatusBarConfig};
-
-    let footer = FooterState {
-        context_percent: Some(25.0),
-        prompt_config: Some(PromptUiConfig {
-            divider_style: Some(DividerStyle::Dim),
-            ..PromptUiConfig::default()
-        }),
-        status_bar_config: Some(StatusBarConfig {
-            context_line: Some(ContextLineMode::Percentage),
-            ..StatusBarConfig::default()
-        }),
-        ..FooterState::default()
-    };
-    let layout = render(&EditorState::default(), &footer, None, 40);
+    let footer = context_line_footer(25.0, ContextLineMode::Percentage, Some(DividerStyle::Dim));
+    let layout = render_footer(&footer, 40);
     assert_eq!(
         layout.bottom_divider,
         format!("\x1b[32m{}\x1b[2m{}\x1b[0m", "─".repeat(10), "─".repeat(30))

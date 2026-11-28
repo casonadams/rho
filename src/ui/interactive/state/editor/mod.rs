@@ -1,6 +1,6 @@
 pub mod cursor;
 
-use cursor::{char_class, compute_vertical_target, skip_whitespace_back, skip_whitespace_fwd, snap_to_marker_end};
+use cursor::{compute_vertical_target, skip_whitespace, skip_word, snap_to_marker_end};
 
 use crate::ui::interactive::state::{
     paste::{
@@ -229,33 +229,29 @@ impl EditorState {
         }
     }
 
+    fn kill_word(&mut self, motion: fn(&mut Self)) {
+        self.record_undo();
+        let old_cursor = self.cursor;
+        motion(self);
+        let start = self.cursor.min(old_cursor);
+        self.kill_range(start..self.cursor.max(old_cursor));
+        self.cursor = start;
+        self.pastes.sync_with_text(&self.text);
+        self.preferred_column = None;
+    }
+
     pub fn delete_word_backward(&mut self) {
         if self.cursor == 0 {
             return;
         }
-        self.record_undo();
-        let old_cursor = self.cursor;
-        self.move_word_left();
-        let new_cursor = self.cursor;
-        self.cursor = old_cursor;
-        self.kill_range(new_cursor..old_cursor);
-        self.cursor = new_cursor;
-        self.pastes.sync_with_text(&self.text);
-        self.preferred_column = None;
+        self.kill_word(Self::move_word_left);
     }
 
     pub fn delete_word_forward(&mut self) {
         if self.cursor >= self.text.len() {
             return;
         }
-        self.record_undo();
-        let old_cursor = self.cursor;
-        self.move_word_right();
-        let new_cursor = self.cursor;
-        self.cursor = old_cursor;
-        self.kill_range(old_cursor..new_cursor);
-        self.pastes.sync_with_text(&self.text);
-        self.preferred_column = None;
+        self.kill_word(Self::move_word_right);
     }
 
     pub fn delete_to_line_start(&mut self) {
@@ -313,51 +309,17 @@ impl EditorState {
 
     pub fn move_word_left(&mut self) {
         let slice = &self.text[..self.cursor];
-        let mut chars = skip_whitespace_back(slice);
-        let mut new_cursor = 0;
-        let mut is_alphanumeric = None;
-        while let Some((idx, c)) = chars.peek() {
-            if c.is_whitespace() {
-                break;
-            }
-            let is_an = char_class(*c);
-            if let Some(prev) = is_alphanumeric {
-                if prev != is_an {
-                    break;
-                }
-            } else {
-                is_alphanumeric = Some(is_an);
-            }
-            new_cursor = *idx;
-            chars.next();
-        }
-        self.cursor = new_cursor;
+        let mut chars = skip_whitespace(slice.char_indices().rev());
+        self.cursor = skip_word(&mut chars).unwrap_or(0);
         snap_to_marker_end(&self.text, &mut self.cursor, true);
         self.preferred_column = None;
     }
 
     pub fn move_word_right(&mut self) {
         let slice = &self.text[self.cursor..];
-        let mut chars = skip_whitespace_fwd(slice);
-        let mut is_alphanumeric = None;
-        let mut offset = slice.len();
-        while let Some((idx, c)) = chars.peek() {
-            if c.is_whitespace() {
-                offset = *idx;
-                break;
-            }
-            let is_an = char_class(*c);
-            if let Some(prev) = is_alphanumeric {
-                if prev != is_an {
-                    offset = *idx;
-                    break;
-                }
-            } else {
-                is_alphanumeric = Some(is_an);
-            }
-            chars.next();
-        }
-        self.cursor += offset;
+        let mut chars = skip_whitespace(slice.char_indices());
+        skip_word(&mut chars);
+        self.cursor += chars.peek().map_or(slice.len(), |(idx, _)| *idx);
         snap_to_marker_end(&self.text, &mut self.cursor, false);
         self.preferred_column = None;
     }

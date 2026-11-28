@@ -1,6 +1,6 @@
 //! The ecosystem: MCP servers and hook recipes, with the config each needs.
 
-use nsh_base::{button, link, text_view, theme};
+use nsh_base::{link, text_view, theme};
 use nsh_core::prelude::*;
 
 use super::style;
@@ -52,29 +52,10 @@ pub fn page() -> impl IntoElement {
 }
 
 fn chip(label: &'static str, kind: Option<Kind>, filter: Signal<Option<Kind>>) -> impl IntoElement {
-    let selected = move || filter.get() == kind;
-    button()
-        .selected(selected)
+    style::pill(label, move || filter.get() == kind)
         .px_4()
         .py_2()
-        .rounded_full()
-        .border_1()
-        .border_color(move || if selected() { theme().primary } else { theme().border })
-        .bg(move || if selected() { theme().primary } else { theme().card })
-        .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
         .on_press(move || filter.set(kind))
-        .child(
-            text(label)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if selected() {
-                        theme().primary_foreground
-                    } else {
-                        theme().foreground
-                    }
-                }),
-        )
 }
 
 fn language(extension: &Extension) -> &'static str {

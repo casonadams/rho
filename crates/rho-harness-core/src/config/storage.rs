@@ -6,7 +6,7 @@ use super::edit::update_config_file;
 use super::scalar::{parse_bool, parse_positive, parse_retention_days};
 use super::types::{
     BashConfigFile, ConfigKey, FileConfig, LspConfigFile, McpServerConfig, ModelRole, PermissionConfig,
-    RecapConfigFile, UiConfig, WebFetchConfigFile, WebSearchConfigFile,
+    RecapConfigFile, ToolsConfigFile, UiConfig, WebFetchConfigFile, WebSearchConfigFile, WebToolsConfigFile,
 };
 use super::validate::parse_search_engine;
 
@@ -174,26 +174,28 @@ fn ui_section(file_config: &mut FileConfig) -> &mut UiConfig {
     file_config.ui.get_or_insert_with(Default::default)
 }
 
+fn tools_section(file_config: &mut FileConfig) -> &mut ToolsConfigFile {
+    file_config.tools.get_or_insert_with(Default::default)
+}
+
+fn web_section(file_config: &mut FileConfig) -> &mut WebToolsConfigFile {
+    tools_section(file_config).web.get_or_insert_with(Default::default)
+}
+
 fn web_search_section(file_config: &mut FileConfig) -> &mut WebSearchConfigFile {
-    let tools = file_config.tools.get_or_insert_with(Default::default);
-    let web = tools.web.get_or_insert_with(Default::default);
-    web.search.get_or_insert_with(Default::default)
+    web_section(file_config).search.get_or_insert_with(Default::default)
 }
 
 fn web_fetch_section(file_config: &mut FileConfig) -> &mut WebFetchConfigFile {
-    let tools = file_config.tools.get_or_insert_with(Default::default);
-    let web = tools.web.get_or_insert_with(Default::default);
-    web.fetch.get_or_insert_with(Default::default)
+    web_section(file_config).fetch.get_or_insert_with(Default::default)
 }
 
 fn lsp_section(file_config: &mut FileConfig) -> &mut LspConfigFile {
-    let tools = file_config.tools.get_or_insert_with(Default::default);
-    tools.lsp.get_or_insert_with(Default::default)
+    tools_section(file_config).lsp.get_or_insert_with(Default::default)
 }
 
 fn bash_section(file_config: &mut FileConfig) -> &mut BashConfigFile {
-    let tools = file_config.tools.get_or_insert_with(Default::default);
-    tools.bash.get_or_insert_with(Default::default)
+    tools_section(file_config).bash.get_or_insert_with(Default::default)
 }
 
 fn recap_section(file_config: &mut FileConfig) -> &mut RecapConfigFile {

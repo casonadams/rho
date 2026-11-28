@@ -1,6 +1,7 @@
 use super::super::files::{extract_file_ops, normalize_path, render_file_lists_xml};
 use super::super::types::CompactionDetails;
-use crate::model::{AssistantContent, ChatMessage, ToolCall, ToolFunction};
+use crate::test_support::{assistant_with, tool_call};
+use serde_json::json;
 
 #[test]
 fn test_normalize_path() {
@@ -19,23 +20,11 @@ fn test_extract_file_ops_empty() {
 
 #[test]
 fn test_extract_file_ops_single_turn() {
-    let messages = vec![ChatMessage::Assistant {
-        id: None,
-        content: vec![
-            AssistantContent::ToolCall(ToolCall::new(
-                "c1",
-                ToolFunction::new("read", serde_json::json!({"path": " ./src/read.rs "})),
-            )),
-            AssistantContent::ToolCall(ToolCall::new(
-                "c2",
-                ToolFunction::new("write", serde_json::json!({"path": "src/written.rs"})),
-            )),
-            AssistantContent::ToolCall(ToolCall::new(
-                "c3",
-                ToolFunction::new("edit", serde_json::json!({"path": "./src/edited.rs"})),
-            )),
-        ],
-    }];
+    let messages = vec![assistant_with(vec![
+        tool_call("c1", "read", json!({"path": " ./src/read.rs "})),
+        tool_call("c2", "write", json!({"path": "src/written.rs"})),
+        tool_call("c3", "edit", json!({"path": "./src/edited.rs"})),
+    ])];
 
     let details = extract_file_ops(&messages, None);
     assert_eq!(details.read_files, vec!["src/read.rs"]);
@@ -44,19 +33,10 @@ fn test_extract_file_ops_single_turn() {
 
 #[test]
 fn test_extract_file_ops_modified_supersedes_read() {
-    let messages = vec![ChatMessage::Assistant {
-        id: None,
-        content: vec![
-            AssistantContent::ToolCall(ToolCall::new(
-                "c1",
-                ToolFunction::new("read", serde_json::json!({"path": "src/shared.rs"})),
-            )),
-            AssistantContent::ToolCall(ToolCall::new(
-                "c2",
-                ToolFunction::new("edit", serde_json::json!({"path": "src/shared.rs"})),
-            )),
-        ],
-    }];
+    let messages = vec![assistant_with(vec![
+        tool_call("c1", "read", json!({"path": "src/shared.rs"})),
+        tool_call("c2", "edit", json!({"path": "src/shared.rs"})),
+    ])];
 
     let details = extract_file_ops(&messages, None);
     assert!(details.read_files.is_empty());
@@ -70,19 +50,10 @@ fn test_extract_file_ops_accumulate_with_prior() {
         modified_files: vec!["src/lib.rs".to_string()],
     };
 
-    let messages = vec![ChatMessage::Assistant {
-        id: None,
-        content: vec![
-            AssistantContent::ToolCall(ToolCall::new(
-                "c1",
-                ToolFunction::new("edit", serde_json::json!({"path": "docs/spec.md"})),
-            )),
-            AssistantContent::ToolCall(ToolCall::new(
-                "c2",
-                ToolFunction::new("read", serde_json::json!({"path": "Cargo.toml"})),
-            )),
-        ],
-    }];
+    let messages = vec![assistant_with(vec![
+        tool_call("c1", "edit", json!({"path": "docs/spec.md"})),
+        tool_call("c2", "read", json!({"path": "Cargo.toml"})),
+    ])];
 
     let details = extract_file_ops(&messages, Some(&prior));
     assert_eq!(details.read_files, vec!["Cargo.toml", "README.md"]);

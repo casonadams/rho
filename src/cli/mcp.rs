@@ -553,27 +553,18 @@ mod tests {
         assert!(!marker.exists(), "the unapproved command must not run");
     }
 
-    #[test]
-    fn approve_marks_named_project_servers_approved() {
+    #[test_case(&["proj_a"], Some(false); "named servers only")]
+    #[test_case(&[], Some(true); "every project server without names")]
+    fn approve_marks_project_servers_approved(names: &[&str], proj_b: Option<bool>) {
         let dir = rho_test_support::TestDir::new();
         let config = workspace_config(&dir);
+        let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
 
-        approve_project_servers(&["proj_a".into()], &config).unwrap();
+        approve_project_servers(&names, &config).unwrap();
 
         assert_eq!(approval(&config, "proj_a"), Some(true));
-        assert_eq!(approval(&config, "proj_b"), Some(false));
+        assert_eq!(approval(&config, "proj_b"), proj_b);
         assert_eq!(approval(&config, "global"), None);
-    }
-
-    #[test]
-    fn approve_without_names_approves_every_project_server() {
-        let dir = rho_test_support::TestDir::new();
-        let config = workspace_config(&dir);
-
-        approve_project_servers(&[], &config).unwrap();
-
-        assert_eq!(approval(&config, "proj_a"), Some(true));
-        assert_eq!(approval(&config, "proj_b"), Some(true));
     }
 
     #[test_case("global", "is not defined by this project"; "global server")]

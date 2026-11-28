@@ -46,10 +46,7 @@ impl SessionManager {
                 timestamp: Utc::now(),
                 active_leaf_id: leaf_id,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: messages,
-            })
+            Ok(Planned::one(record, messages))
         })
         .await
     }
@@ -64,10 +61,7 @@ impl SessionManager {
                 node_id,
                 label,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: (),
-            })
+            Ok(Planned::one(record, ()))
         })
         .await
     }
@@ -97,10 +91,7 @@ impl SessionManager {
                 name,
                 source,
             };
-            Ok(Planned {
-                records: vec![record],
-                output: true,
-            })
+            Ok(Planned::one(record, true))
         })
         .await
     }
@@ -118,10 +109,7 @@ impl SessionManager {
         let (summary, source_leaf_id) = (summary.to_string(), source_leaf_id.to_string());
         self.append(Durability::Durable, move |state, session_id| {
             let node = create_branch_summary_node(state.tree.active_leaf_id.clone(), &source_leaf_id, &summary);
-            Ok(Planned {
-                records: vec![tree_node(state.next_sequence, session_id, node)],
-                output: (),
-            })
+            Ok(Planned::one(tree_node(state.next_sequence, session_id, node), ()))
         })
         .await
     }
@@ -200,6 +188,7 @@ fn resolve_turn_node_id_from_tree(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::tests::{new_session, new_session_async};
     use crate::session::tree::{TreeNodeData, TreeNodeKind};
 
     fn create_test_node(id: &str, parent_id: Option<&str>) -> TreeNodeData {
@@ -259,8 +248,7 @@ mod tests {
     #[tokio::test]
     async fn cached_session_name_is_shared_by_managers_and_survives_resume() {
         let dir = crate::test_support::temp_dir();
-        let first = SessionManager::new_async(&dir, None).await.unwrap();
-        let id = first.session_id.clone();
+        let (first, id) = new_session_async(&dir).await;
         let second = SessionManager::new_async(&dir, Some(&id)).await.unwrap();
         assert!(first.set_auto_session_name("Auto").await.unwrap());
         assert_eq!(second.cached_session_name().as_deref(), Some("Auto"));
@@ -276,8 +264,7 @@ mod tests {
     async fn test_fork_and_clone_session() {
         let dir = crate::test_support::temp_dir();
         std::fs::create_dir_all(&dir).unwrap();
-        let session = SessionManager::new(&dir, None).unwrap();
-        let sid = session.session_id.clone();
+        let (session, sid) = new_session(&dir);
         let m1 = ChatMessage::user("hello");
         let m2 = ChatMessage::assistant("world");
         session.append_messages(&sid, vec![m1, m2]).await.unwrap();
@@ -300,8 +287,7 @@ mod tests {
     #[tokio::test]
     async fn fork_multi_node_session_writes_one_record_per_ancestor() {
         let dir = crate::test_support::temp_dir();
-        let session = SessionManager::new_async(&dir, None).await.unwrap();
-        let sid = session.session_id.clone();
+        let (session, sid) = new_session_async(&dir).await;
         let mut expected = Vec::new();
         for turn in 0..3 {
             let batch = vec![
