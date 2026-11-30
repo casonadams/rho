@@ -599,8 +599,9 @@ mod tests {
 
     #[tokio::test]
     async fn notify_reports_a_refused_connection_as_not_delivered() {
-        let (listener, url) = loopback().await;
-        drop(listener);
+        let reserved = tokio::net::TcpSocket::new_v4().unwrap();
+        reserved.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+        let url = format!("http://{}/mcp", reserved.local_addr().unwrap());
 
         let err = transport(url, BTreeMap::new())
             .notify("notifications/initialized", None)
