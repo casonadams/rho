@@ -4,7 +4,9 @@ use crate::repl::interactive::{CompletionSet, InteractiveHistory};
 use crate::ui::TerminalRenderer;
 use crate::ui::interactive::{Activity, NullBackend, QueueKind, RunningTool, TerminalController};
 use crossterm::event::{KeyCode, KeyEvent, KeyEventState, KeyModifiers};
+use rho_engine::provider::adapter::{MockAdapter, ModelHandle};
 use rho_harness_core::provider::ModelRoute;
+use std::sync::Arc;
 use test_case::test_case;
 
 fn key_event(code: KeyCode, modifiers: KeyModifiers) -> KeyEvent {
@@ -347,9 +349,26 @@ struct ActiveTurnHarness {
 }
 
 impl ActiveTurnHarness {
-    async fn new() -> Self {
+    async fn new(model: Option<ModelHandle>) -> Self {
         let temp = rho_test_support::TestDir::new();
-        let (mut session, engine) = crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await;
+        let (mut session, engine) = match model {
+            Some(model) => {
+                let config = rho_harness_core::config::Config {
+                    provider: "local".to_string(),
+                    model: "llama3.2".to_string(),
+                    sessions_dir: temp.join("sessions"),
+                    ..Default::default()
+                };
+                let auth_store = crate::auth::AuthStore::default();
+                let engine = crate::engine::builder::AgentEngineBuilder::new(config.clone(), auth_store.clone())
+                    .model(model)
+                    .build()
+                    .await
+                    .unwrap();
+                (crate::repl::ReplSession::new(config, auth_store, None), engine)
+            }
+            None => crate::repl::built_session_and_engine(&temp, "local", "llama3.2").await,
+        };
         let (ui, ui_events) = crate::ui::interactive::InteractiveUi::channel();
         session.renderer = TerminalRenderer::with_ui(ui);
         let controller = crate::repl::test_controller();
@@ -390,7 +409,7 @@ impl ActiveTurnHarness {
 
 #[tokio::test]
 async fn test_turn_cancellation_clears_active_tool_and_idle_footer() {
-    let mut h = ActiveTurnHarness::new().await;
+    let mut h = ActiveTurnHarness::new(None).await;
     h.controller.state_mut().footer_mut().activity = Activity::Working;
     h.controller.state_mut().footer_mut().running_tool = Some("bash".to_string());
     h.controller.state_mut().set_active_tool(Some(RunningTool::new(
@@ -409,7 +428,7 @@ async fn test_turn_cancellation_clears_active_tool_and_idle_footer() {
 
 #[tokio::test]
 async fn test_turn_cancellation_during_thinking_preserves_partial_thinking_in_transcript() {
-    let mut h = ActiveTurnHarness::new().await;
+    let mut h = ActiveTurnHarness::new(None).await;
     let cancellation = crate::engine::runner::CancellationSignal::default();
     let steering = std::sync::Arc::new(crate::repl::coordinator::SharedSteeringQueue::new(
         crate::engine::runner::QueueMode::OneAtATime,
@@ -432,7 +451,8 @@ async fn test_turn_cancellation_during_thinking_preserves_partial_thinking_in_tr
 
 #[tokio::test]
 async fn test_turn_with_active_modal_advances_spinner() {
-    let mut h = ActiveTurnHarness::new().await;
+    let model = Arc::new(MockAdapter::text("done"));
+    let mut h = ActiveTurnHarness::new(Some(model)).await;
     h.controller.state_mut().footer_mut().activity = Activity::Working;
     h.controller.state_mut().push_modal(
         crate::ui::interactive::ModalState::new("Select Model", "", vec![])
@@ -554,7 +574,7 @@ async fn test_turn_ui_transcript_event_flushes_immediately() {
 
 #[tokio::test]
 async fn test_turn_finish_active_turn_invalidates_and_refreshes_quota() {
-    let mut h = ActiveTurnHarness::new().await;
+    let mut h = ActiveTurnHarness::new(None).await;
     let out = crate::engine::runner::TurnOutput {
         final_text: String::new(),
         tool_calls_count: 0,
