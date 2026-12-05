@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.1](https://github.com/casonadams/rho/compare/v0.18.0...v0.18.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **antigravity:** update hub header, model routing, and rustls crypto provider ([d6ef4e7](https://github.com/casonadams/rho/commit/d6ef4e79c7bdc3e7efd82e3b63377697db0b69a3))
+
 ## [0.18.0](https://github.com/casonadams/rho/compare/v0.17.0...v0.18.0) (2026-11-28)
 
 
