@@ -6,18 +6,30 @@ fn sample_user_request() -> ModelCompletionRequest {
     minimal_request(vec![ChatMessage::user("hi")])
 }
 
-#[test_case("gemini-3.8-flash", Effort::Off, "gemini-3.8-flash-low"; "gemini 3.8 flash off")]
+#[test_case("gemini-4-neon", Effort::Off, "gemini-4-neon-low"; "gemini 4 neon off")]
+#[test_case("gemini-4-neon", Effort::Medium, "gemini-4-neon-medium"; "gemini 4 neon medium")]
+#[test_case("gemini-4-neon", Effort::High, "gemini-4-neon-high"; "gemini 4 neon high")]
+#[test_case("gemini-4-neon", Effort::XHigh, "gemini-4-neon-xhigh"; "gemini 4 neon xhigh")]
+#[test_case("gemini-4-hydrogen", Effort::XHigh, "gemini-4-hydrogen-xhigh"; "gemini 4 hydrogen xhigh")]
+#[test_case("gemini-4-carbon", Effort::XHigh, "gemini-4-carbon-high"; "gemini 4 carbon clamps xhigh to high")]
+#[test_case("claude-opus-5-5", Effort::Off, "claude-opus-5-5-low"; "claude opus 5 5 off")]
+#[test_case("claude-opus-5-5", Effort::XHigh, "claude-opus-5-5-high"; "claude opus 5 5 xhigh")]
+#[test_case("claude-sonnet-5-5", Effort::Medium, "claude-sonnet-5-5-medium"; "claude sonnet 5 5 medium")]
+#[test_case("gemini-3.8-flash", Effort::Off, "gemini-3.8-flash-tiered"; "gemini 3.8 flash off")]
 #[test_case("gemini-3.5-flash", Effort::Off, "gemini-3.5-flash-extra-low"; "gemini 3.5 flash off")]
 #[test_case("claude-opus-4-6", Effort::Off, "claude-opus-4-6-thinking"; "claude opus off")]
 #[test_case("gpt-oss-120b", Effort::Off, "gpt-oss-120b-medium"; "gpt oss off")]
+#[test_case("gemini-4-neon-high", Effort::High, "gemini-4-neon-high"; "gemini 4 runtime id passes through")]
 #[test_case("gemini-3.8-flash-high", Effort::High, "gemini-3.8-flash-high"; "runtime id passes through")]
 #[test_case("claude-sonnet-4-6", Effort::High, "claude-sonnet-4-6"; "claude sonnet high")]
 fn runtime_mapping_covers_known_families_and_passes_through_unknown(model: &str, effort: Effort, expected: &str) {
     assert_eq!(resolve_runtime_model(model, effort), expected);
 }
 
-#[test_case("gemini-4-argon", Some("gemini-3.8-flash-medium"); "gemini 4 argon")]
-#[test_case("gemini-3.8-flash-low", Some("gemini-3.7-flash-low"); "gemini 3.8 flash")]
+#[test_case("gemini-4-neon-xhigh", Some("gemini-4-neon-high"); "gemini 4 xhigh degrades to high")]
+#[test_case("gemini-4-argon", Some("gemini-3.8-flash-tiered"); "gemini 4 argon")]
+#[test_case("gemini-3.8-flash-low", Some("gemini-3.8-flash-tiered"); "gemini 3.8 flash low")]
+#[test_case("gemini-3.8-flash-tiered", None; "gemini 3.8 flash tiered")]
 #[test_case("gemini-3.7-flash-medium", Some("gemini-3.6-flash-medium"); "gemini 3.7 flash")]
 #[test_case("gemini-3.6-flash-low", None; "oldest gemini flash")]
 #[test_case("claude-sonnet-4-6", None; "claude")]
@@ -41,6 +53,12 @@ fn model_enum_label_uses_rollout_ids() {
     let request = sample_user_request();
     let body = build_request_body(target("p", "gemini-3.5-flash-extra-low"), &request, &envelope()).unwrap();
     assert_eq!(body["request"]["labels"]["model_enum"], "MODEL_PLACEHOLDER_M187");
+
+    let neon = build_request_body(high_target("p", "gemini-4-neon-high"), &request, &envelope()).unwrap();
+    assert_eq!(neon["request"]["labels"]["model_enum"], "MODEL_PLACEHOLDER_M532");
+
+    let opus = build_request_body(high_target("p", "claude-opus-5-5-high"), &request, &envelope()).unwrap();
+    assert_eq!(opus["request"]["labels"]["model_enum"], "MODEL_PLACEHOLDER_M402");
 }
 
 #[test_case("gemini-3.7-flash", Effort::Off, "gemini-3.7-flash-low"; "flash off")]
@@ -56,8 +74,8 @@ fn thinking_level_routes_runtime_variants(model: &str, effort: Effort, expected:
 
 #[test]
 fn effort_parse_max_and_off() {
-    assert_eq!(Effort::parse(Some("xhigh")), Effort::High);
-    assert_eq!(Effort::parse(Some("max")), Effort::High);
+    assert_eq!(Effort::parse(Some("xhigh")), Effort::XHigh);
+    assert_eq!(Effort::parse(Some("max")), Effort::XHigh);
     assert_eq!(Effort::parse(Some("high")), Effort::High);
     assert_eq!(Effort::parse(Some("medium")), Effort::Medium);
     assert_eq!(Effort::parse(Some("low")), Effort::Low);
@@ -65,6 +83,11 @@ fn effort_parse_max_and_off() {
     assert_eq!(Effort::parse(None), Effort::Off);
 }
 
+#[test_case("gemini-4-neon-xhigh", "gemini-4-neon", Some(Effort::XHigh); "xhigh suffix")]
+#[test_case("gemini-4-hydrogen-tiered-high", "gemini-4-hydrogen", Some(Effort::High); "tiered high suffix")]
+#[test_case("gemini-4-hydrogen-tiered-xhigh", "gemini-4-hydrogen", Some(Effort::XHigh); "tiered xhigh suffix")]
+#[test_case("gemini-4-hydrogen-sonar", "gemini-4-hydrogen-sonar", None; "sonar kept distinct")]
+#[test_case("claude-opus-5-5-high", "claude-opus-5-5", Some(Effort::High); "claude 5 5 high suffix")]
 #[test_case("gemini-3.7-flash-high", "gemini-3.7-flash", Some(Effort::High); "high suffix")]
 #[test_case("gemini-3.5-flash-extra-low", "gemini-3.5-flash", Some(Effort::Low); "extra low suffix")]
 #[test_case("gemini-3.6-flash-tiered", "gemini-3.6-flash", None; "tiered suffix")]
@@ -134,8 +157,13 @@ fn thinking_config_tracks_claude_headers() {
 fn gemini_4_family_ids_use_thinking_level_and_fallback(id: &str) {
     assert!(is_gemini_4(id));
     assert_eq!(thinking_config(id, Effort::High), json!({ "thinkingLevel": "HIGH" }));
-    assert_eq!(resolve_runtime_model(id, Effort::High), id);
-    assert_eq!(fallback_runtime_model(id).as_deref(), Some("gemini-3.8-flash-medium"));
+    assert_eq!(thinking_config(id, Effort::XHigh), json!({ "thinkingLevel": "HIGH" }));
+    let runtime = resolve_runtime_model(id, Effort::High);
+    assert_eq!(runtime, format!("{id}-high"));
+    assert_eq!(
+        fallback_runtime_model(&runtime).as_deref(),
+        Some("gemini-3.8-flash-tiered")
+    );
 }
 
 #[test]

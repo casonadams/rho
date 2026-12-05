@@ -143,9 +143,34 @@ fn antigravity_headers_sets_expected_keys() {
         headers.get("content-type").and_then(|v| v.to_str().ok()),
     );
     assert_eq!(actual, (Some("Bearer test-secret-token"), Some("application/json")));
+    assert!(
+        headers
+            .get("user-agent")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|ua| ua.starts_with("antigravity/hub/3.0.0"))
+    );
     for key in ["user-agent", "x-goog-api-client", "client-metadata"] {
         assert!(headers.get(key).is_some());
     }
+}
+
+#[test]
+fn resolve_candidate_models_covers_suffixed_and_unknown_families() {
+    use super::resolve_candidate_models;
+    use crate::antigravity::Effort;
+
+    assert_eq!(
+        resolve_candidate_models("gemini-4-neon", Effort::XHigh),
+        vec!["gemini-4-neon-xhigh", "gemini-4-neon-high"]
+    );
+    assert_eq!(
+        resolve_candidate_models("claude-opus-5-5", Effort::Medium),
+        vec!["claude-opus-5-5-medium"]
+    );
+    assert_eq!(
+        resolve_candidate_models("claude-opus-6-0", Effort::High),
+        vec!["claude-opus-6-0", "claude-opus-6-0-high"]
+    );
 }
 
 fn test_completion_request() -> ModelCompletionRequest {

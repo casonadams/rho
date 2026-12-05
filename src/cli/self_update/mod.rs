@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 pub const RHO_GITHUB_REPO: &str = "casonadams/rho";
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rho_engine::install_crypto_provider();
     reqwest::Client::builder()
         .no_proxy()
         .build()

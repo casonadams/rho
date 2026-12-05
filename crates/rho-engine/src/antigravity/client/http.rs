@@ -27,7 +27,7 @@ pub fn antigravity_headers(token: &str) -> Result<HeaderMap, HttpFailure> {
     headers.insert("Content-Type", HeaderValue::from_static("application/json"));
     headers.insert(
         "User-Agent",
-        HeaderValue::from_static("antigravity/hub/2.8.0 (aidev_client; os_type=darwin; arch=arm64; cl=963137146)"),
+        HeaderValue::from_static("antigravity/hub/3.0.0 (aidev_client; os_type=darwin; arch=arm64)"),
     );
     headers.insert(
         "X-Goog-Api-Client",

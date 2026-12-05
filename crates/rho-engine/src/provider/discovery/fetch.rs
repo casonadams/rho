@@ -1,7 +1,7 @@
 //! Provider model-list endpoints and their response parsing.
 
 use super::DiscoveredModel;
-use super::antigravity::{collapse_antigravity_catalog, sort_models_newest_first};
+use super::antigravity::collapse_antigravity_catalog;
 use super::presets::{antigravity_preset_models, format_context_tokens};
 use crate::claude::http::{ClaudeAuth, claude_headers};
 use crate::http::{CLIENT, get_json};
@@ -185,17 +185,10 @@ pub(crate) async fn fetch_ollama(host: &str, key: Option<&str>, provider: &str) 
 }
 
 pub(crate) async fn fetch_antigravity(token: &str, project_id: &str) -> Vec<DiscoveredModel> {
-    let presets = antigravity_preset_models();
-    let Some(ids) = crate::antigravity::discover_models(token, project_id).await else {
-        return presets;
-    };
-    let mut discovered = collapse_antigravity_catalog(ids);
-    for preset in presets {
-        if !discovered.iter().any(|m| m.id == preset.id) {
-            discovered.push(preset);
-        }
+    match crate::antigravity::discover_models(token, project_id).await {
+        Some(ids) => collapse_antigravity_catalog(ids),
+        None => antigravity_preset_models(),
     }
-    sort_models_newest_first(discovered)
 }
 
 #[cfg(test)]

@@ -69,7 +69,12 @@ impl std::fmt::Debug for AntigravityClient {
 fn resolve_candidate_models(model: &str, effort: Effort) -> Vec<String> {
     let runtime = request::resolve_runtime_model(model, effort);
     let mut candidates = vec![runtime.clone()];
-    if let Some(fallback) = request::fallback_runtime_model(&runtime) {
+    if runtime == model && request::collapse_runtime_id(model).1.is_none() {
+        candidates.push(format!("{model}-{}", request::level_suffix(effort)));
+    }
+    if let Some(fallback) = request::fallback_runtime_model(&runtime)
+        && !candidates.contains(&fallback)
+    {
         candidates.push(fallback);
     }
     candidates

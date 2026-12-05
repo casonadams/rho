@@ -28,16 +28,14 @@ fn build_presets(table: &[(&str, &str, &str)]) -> Vec<DiscoveredModel> {
 }
 
 const ANTIGRAVITY_PRESETS: &[(&str, &str, &str)] = &[
-    ("gemini-4-carbon", "Gemini 4 Carbon", "1M ctx · deepest reasoning"),
+    ("claude-opus-5-5", "Claude Opus 5.5", "1M ctx · deep reasoning"),
+    ("claude-sonnet-5-5", "Claude Sonnet 5.5", "1M ctx · reasoning"),
     ("gemini-4-neon", "Gemini 4 Neon", "1M ctx · frontier coding"),
-    ("gemini-4-argon", "Gemini 4 Argon", "1M ctx · frontier reasoning"),
+    ("gemini-4-carbon", "Gemini 4 Carbon", "1M ctx · deepest reasoning"),
     ("gemini-4-hydrogen", "Gemini 4 Hydrogen", "1M ctx · fast"),
     ("gemini-3.8-flash", "Gemini 3.8 Flash", "1M ctx · fast"),
-    ("gemini-3.7-flash", "Gemini 3.7 Flash", "1M ctx · fast"),
-    ("gemini-3.1-pro", "Gemini 3.1 Pro", "1M ctx · reasoning"),
-    ("claude-sonnet-4-6", "Claude Sonnet 4.6", "200k ctx · reasoning"),
-    ("claude-opus-4-6", "Claude Opus 4.6", "250k ctx · deep reasoning"),
-    ("gpt-oss-120b", "GPT-OSS 120B", "128k ctx · open"),
+    ("gemini-3.5-flash-lite", "Gemini 3.5 Flash Lite", "1M ctx · fast"),
+    ("gemini-3-flash", "Gemini 3 Flash", "1M ctx · fast"),
 ];
 
 pub fn antigravity_preset_models() -> Vec<DiscoveredModel> {

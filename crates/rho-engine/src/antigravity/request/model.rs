@@ -1,8 +1,8 @@
 use rho_harness_core::thinking::ThinkingLevel;
 use serde_json::{Value, json};
 
-/// Normalized thinking effort: off/minimal/low/medium/high. rho's xhigh/max
-/// map to high (the backend advertises no finer level).
+/// Normalized thinking effort: off/minimal/low/medium/high/xhigh. rho's max
+/// maps to xhigh (the finest level advertised by Antigravity Gemini 4 models).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Effort {
     Off,
@@ -10,6 +10,7 @@ pub enum Effort {
     Low,
     Medium,
     High,
+    XHigh,
 }
 
 impl Effort {
@@ -19,7 +20,8 @@ impl Effort {
             ThinkingLevel::Minimal => Self::Minimal,
             ThinkingLevel::Low => Self::Low,
             ThinkingLevel::Medium | ThinkingLevel::Auto => Self::Medium,
-            ThinkingLevel::High | ThinkingLevel::XHigh | ThinkingLevel::Max => Self::High,
+            ThinkingLevel::High => Self::High,
+            ThinkingLevel::XHigh | ThinkingLevel::Max => Self::XHigh,
         }
     }
 
@@ -29,36 +31,50 @@ impl Effort {
 }
 
 /// Public selectable model ids + thinking effort → backend runtime ids.
-/// Static table mirroring pi-antigravity's routing; unknown ids (including
-/// already-runtime ids like `gemini-3.7-flash-high`) pass through untouched.
-/// ponytail: static table — extend when Google advertises new families.
+/// Static table mirroring Antigravity's `groupedModels` routing; unknown ids
+/// (including already-runtime ids like `gemini-4-neon-high`) pass through untouched.
 pub fn resolve_runtime_model(public_id: &str, effort: Effort) -> String {
     match (public_id, effort) {
+        (family @ ("gemini-4-neon" | "gemini-4-hydrogen"), effort) => {
+            format!("{family}-{}", xhigh_level_suffix(effort))
+        }
+        (family @ ("gemini-4-carbon" | "claude-opus-5-5" | "claude-sonnet-5-5"), effort) => {
+            format!("{family}-{}", level_suffix(effort))
+        }
+        ("gemini-3.8-flash", _) => "gemini-3.8-flash-tiered".to_string(),
         ("claude-opus-4-6", _) => "claude-opus-4-6-thinking".to_string(),
         ("gpt-oss-120b", _) => "gpt-oss-120b-medium".to_string(),
-        ("gemini-3.5-flash", Effort::High) => "gemini-3-flash-agent".to_string(),
+        ("gemini-3.5-flash", Effort::High | Effort::XHigh) => "gemini-3-flash-agent".to_string(),
         ("gemini-3.5-flash", Effort::Medium) => "gemini-3.5-flash-low".to_string(),
         ("gemini-3.5-flash", _) => "gemini-3.5-flash-extra-low".to_string(),
-        ("gemini-3.1-pro", Effort::High) => "gemini-pro-agent".to_string(),
+        ("gemini-3.1-pro", Effort::High | Effort::XHigh) => "gemini-pro-agent".to_string(),
         ("gemini-3.1-pro", _) => "gemini-3.1-pro-low".to_string(),
-        (family @ ("gemini-3.8-flash" | "gemini-3.7-flash" | "gemini-3.6-flash"), effort) => {
+        (family @ ("gemini-3.7-flash" | "gemini-3.6-flash"), effort) => {
             format!("{family}-{}", level_suffix(effort))
         }
         (other, _) => other.to_string(),
     }
 }
 
-fn level_suffix(effort: Effort) -> &'static str {
+pub(crate) fn level_suffix(effort: Effort) -> &'static str {
     match effort {
         Effort::Medium => "medium",
-        Effort::High => "high",
+        Effort::High | Effort::XHigh => "high",
         _ => "low",
+    }
+}
+
+fn xhigh_level_suffix(effort: Effort) -> &'static str {
+    match effort {
+        Effort::XHigh => "xhigh",
+        other => level_suffix(other),
     }
 }
 
 /// Collapse a runtime id into its public family id + advertised thinking
 /// level (pi parity: tiered variants and agent aliases fold into one family).
-/// Suffix order matters: extra-* must be stripped before plain low/high.
+/// Suffix order matters: compound `tiered-*` and `extra-*` must be stripped
+/// before plain `low`/`medium`/`high`/`xhigh`/`tiered`.
 pub fn collapse_runtime_id(runtime: &str) -> (String, Option<Effort>) {
     match runtime {
         "gemini-3-flash-agent" => return ("gemini-3.5-flash".to_string(), Some(Effort::High)),
@@ -66,11 +82,16 @@ pub fn collapse_runtime_id(runtime: &str) -> (String, Option<Effort>) {
         _ => {}
     }
     for (suffix, level) in [
+        ("tiered-xhigh", Some(Effort::XHigh)),
+        ("tiered-high", Some(Effort::High)),
+        ("tiered-medium", Some(Effort::Medium)),
+        ("tiered-low", Some(Effort::Low)),
         ("extra-low", Some(Effort::Low)),
-        ("extra-high", Some(Effort::High)),
+        ("extra-high", Some(Effort::XHigh)),
         ("thinking", Some(Effort::High)),
         ("minimal", Some(Effort::Minimal)),
         ("medium", Some(Effort::Medium)),
+        ("xhigh", Some(Effort::XHigh)),
         ("high", Some(Effort::High)),
         ("low", Some(Effort::Low)),
         ("tiered", None),
@@ -88,16 +109,19 @@ pub fn is_gemini_4(runtime_model: &str) -> bool {
     runtime_model.starts_with("gemini-4")
 }
 
-/// Next-generation fallback when a runtime id 404s (pi parity: 3.8 → 3.7 → 3.6).
+/// Next-generation fallback when a runtime id 404s.
 pub fn fallback_runtime_model(runtime: &str) -> Option<String> {
-    if is_gemini_4(runtime) {
-        return Some("gemini-3.8-flash-medium".to_string());
+    if let Some(base) = runtime.strip_suffix("-xhigh") {
+        return Some(format!("{base}-high"));
     }
-    if let Some(rest) = runtime.strip_prefix("gemini-3.8-flash-") {
-        return Some(format!("gemini-3.7-flash-{rest}"));
+    if is_gemini_4(runtime) {
+        return Some("gemini-3.8-flash-tiered".to_string());
+    }
+    if runtime.starts_with("gemini-3.8-flash-") && runtime != "gemini-3.8-flash-tiered" {
+        return Some("gemini-3.8-flash-tiered".to_string());
     }
     if runtime == "gemini-3.8-flash" {
-        return Some("gemini-3.7-flash-low".to_string());
+        return Some("gemini-3.8-flash-tiered".to_string());
     }
     if let Some(rest) = runtime.strip_prefix("gemini-3.7-flash-") {
         return Some(format!("gemini-3.6-flash-{rest}"));
@@ -152,14 +176,31 @@ pub fn sanitize_tool_call_id(id: &str) -> String {
     cleaned.chars().take(64).collect()
 }
 
-/// Model enum labels the backend expects for runtime ids (pi-antigravity parity).
+/// Model enum labels the backend expects for runtime ids.
 pub fn model_enum_label(runtime: &str) -> Option<&'static str> {
     match runtime {
+        // Gemini 4 Neon
+        "gemini-4-neon" | "gemini-4-neon-high" => Some("MODEL_PLACEHOLDER_M532"),
+        "gemini-4-neon-medium" => Some("MODEL_PLACEHOLDER_M533"),
+        "gemini-4-neon-low" => Some("MODEL_PLACEHOLDER_M534"),
+        "gemini-4-neon-xhigh" => Some("MODEL_PLACEHOLDER_M535"),
+        // Gemini 4 Carbon
+        "gemini-4-carbon" | "gemini-4-carbon-high" => Some("MODEL_PLACEHOLDER_M427"),
+        "gemini-4-carbon-medium" => Some("MODEL_PLACEHOLDER_M437"),
+        "gemini-4-carbon-low" => Some("MODEL_PLACEHOLDER_M438"),
+        // Gemini 4 Hydrogen
+        "gemini-4-hydrogen" | "gemini-4-hydrogen-high" => Some("MODEL_PLACEHOLDER_M525"),
+        "gemini-4-hydrogen-medium" => Some("MODEL_PLACEHOLDER_M526"),
+        "gemini-4-hydrogen-low" => Some("MODEL_PLACEHOLDER_M527"),
+        "gemini-4-hydrogen-xhigh" => Some("MODEL_PLACEHOLDER_M528"),
+        "gemini-4-hydrogen-tiered-high" => Some("MODEL_PLACEHOLDER_M530"),
+        "gemini-4-hydrogen-tiered-xhigh" => Some("MODEL_PLACEHOLDER_M531"),
+        "gemini-4-hydrogen-sonar" => Some("MODEL_PLACEHOLDER_M578"),
         // Gemini 3.8 Flash
-        "gemini-3.8-flash" | "gemini-3.8-flash-high" => Some("MODEL_PLACEHOLDER_M318"),
+        "gemini-3.8-flash-high" => Some("MODEL_PLACEHOLDER_M318"),
         "gemini-3.8-flash-medium" => Some("MODEL_PLACEHOLDER_M319"),
         "gemini-3.8-flash-low" => Some("MODEL_PLACEHOLDER_M320"),
-        "gemini-3.8-flash-tiered" => Some("MODEL_PLACEHOLDER_M322"),
+        "gemini-3.8-flash" | "gemini-3.8-flash-tiered" => Some("MODEL_PLACEHOLDER_M322"),
         // Gemini 3.7 Flash
         "gemini-3.7-flash" | "gemini-3.7-flash-high" => Some("MODEL_PLACEHOLDER_M298"),
         "gemini-3.7-flash-medium" => Some("MODEL_PLACEHOLDER_M299"),
@@ -170,15 +211,28 @@ pub fn model_enum_label(runtime: &str) -> Option<&'static str> {
         "gemini-3.6-flash-medium" => Some("MODEL_PLACEHOLDER_M72"),
         "gemini-3.6-flash-low" => Some("MODEL_PLACEHOLDER_M73"),
         "gemini-3.6-flash-tiered" => Some("MODEL_PLACEHOLDER_M196"),
-        // Gemini 3.5 Flash
+        // Gemini 3.5 / 3.1 / 3 / 2.5 Flash
         "gemini-3.5-flash" | "gemini-3.5-flash-low" => Some("MODEL_PLACEHOLDER_M20"),
         "gemini-3.5-flash-extra-low" => Some("MODEL_PLACEHOLDER_M187"),
+        "gemini-3.5-flash-lite" => Some("MODEL_PLACEHOLDER_M198"),
+        "gemini-3-flash" => Some("MODEL_PLACEHOLDER_M18"),
         "gemini-3-flash-agent" => Some("MODEL_PLACEHOLDER_M84"),
+        "gemini-3.1-flash-lite" => Some("MODEL_PLACEHOLDER_M50"),
+        "gemini-2.5-flash" => Some("MODEL_GOOGLE_GEMINI_2_5_FLASH"),
+        "gemini-2.5-flash-lite" => Some("MODEL_GOOGLE_GEMINI_2_5_FLASH_LITE"),
+        "gemini-2.5-flash-thinking" => Some("MODEL_GOOGLE_GEMINI_2_5_FLASH_THINKING"),
         // Gemini 3.1 Pro
         "gemini-3.1-pro" | "gemini-3.1-pro-low" => Some("MODEL_PLACEHOLDER_M36"),
         "gemini-3.1-pro-high" => Some("MODEL_PLACEHOLDER_M37"),
         "gemini-pro-agent" => Some("MODEL_PLACEHOLDER_M16"),
-        // Claude
+        // Claude 5.5
+        "claude-opus-5-5-low" => Some("MODEL_PLACEHOLDER_M400"),
+        "claude-opus-5-5-medium" => Some("MODEL_PLACEHOLDER_M401"),
+        "claude-opus-5-5" | "claude-opus-5-5-high" => Some("MODEL_PLACEHOLDER_M402"),
+        "claude-sonnet-5-5-low" => Some("MODEL_PLACEHOLDER_M403"),
+        "claude-sonnet-5-5-medium" => Some("MODEL_PLACEHOLDER_M404"),
+        "claude-sonnet-5-5" | "claude-sonnet-5-5-high" => Some("MODEL_PLACEHOLDER_M405"),
+        // Claude 4.6
         "claude-sonnet-4-6" => Some("MODEL_PLACEHOLDER_M35"),
         "claude-opus-4-6" | "claude-opus-4-6-thinking" => Some("MODEL_PLACEHOLDER_M26"),
         // GPT-OSS
@@ -199,18 +253,18 @@ pub fn wants_claude_thinking_header(runtime_model: &str, effort: Effort) -> bool
 fn gemini_thinking_budget(model: &str, effort: Effort) -> i64 {
     if model.starts_with("gemini-3.5-flash") || model == "gemini-3-flash-agent" {
         match effort {
-            Effort::High => 10_000,
+            Effort::High | Effort::XHigh => 10_000,
             Effort::Medium => 4_000,
             _ => 1_000,
         }
     } else if model.starts_with("gemini-3.1-pro") || model == "gemini-pro-agent" {
         match effort {
-            Effort::High => 10_001,
+            Effort::High | Effort::XHigh => 10_001,
             _ => 1_001,
         }
     } else {
         match effort {
-            Effort::High => -1,
+            Effort::High | Effort::XHigh => -1,
             Effort::Medium => 4_000,
             _ => 1_000,
         }
@@ -223,7 +277,7 @@ pub fn thinking_config(runtime_model: &str, effort: Effort) -> Value {
     }
     if is_gemini_4(runtime_model) {
         let level = match effort {
-            Effort::High => "HIGH",
+            Effort::High | Effort::XHigh => "HIGH",
             Effort::Low | Effort::Minimal | Effort::Off => "LOW",
             _ if runtime_model.contains("cyber") => "HIGH",
             _ => "MEDIUM",

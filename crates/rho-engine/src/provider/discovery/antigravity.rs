@@ -63,7 +63,7 @@ pub fn sort_models_newest_first(mut models: Vec<DiscoveredModel>) -> Vec<Discove
     models
 }
 
-const TITLES: [(&str, &str); 19] = [
+const TITLES: [(&str, &str); 20] = [
     ("gemini", "Gemini"),
     ("claude", "Claude"),
     ("gpt", "GPT"),
@@ -79,6 +79,7 @@ const TITLES: [(&str, &str); 19] = [
     ("carbon", "Carbon"),
     ("neon", "Neon"),
     ("hydrogen", "Hydrogen"),
+    ("sonar", "Sonar"),
     ("cyber", "Cyber"),
     ("permissive", "Permissive"),
     ("thinking", "Thinking"),

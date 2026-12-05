@@ -38,7 +38,7 @@ rho-test-support = { path = "crates/rho-test-support" }
 similar = "3.2"
 rpassword = "7.5"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "form", "json", "stream"] }
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std", "tls12"] }
 flate2 = "1.0"
 tar = "0.4"
 zip = { version = "9.8", default-features = false, features = ["deflate-flate2"] }
@@ -103,7 +103,6 @@ async-trait.workspace = true
 
 # AI & LLM Engine
 reqwest.workspace = true
-rustls.workspace = true
 flate2.workspace = true
 tar.workspace = true
 zip.workspace = true
