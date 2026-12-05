@@ -3,7 +3,7 @@
   "id": "io.github.casonadams.rho",
   "version": "1.0.0",
   "build": 1,
-  "nsh": ">=0.6.1, <0.7",
+  "nsh": ">=0.8.1, <0.9",
   "rust": ".",
   "root": "App",
   "icon": "icon.png",

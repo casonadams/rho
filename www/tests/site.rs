@@ -12,6 +12,17 @@ fn open(width: f32) -> Headless {
 }
 
 #[test]
+fn copy_command_writes_the_install_command_and_confirms() {
+    let mut app = open(1280.0);
+    app.set_clipboard(Some("previous clipboard text".into()));
+    app.press("label:Copy command").unwrap();
+    app.wait_until("copy confirmation", std::time::Duration::from_secs(1), |screen| {
+        screen.clipboard() == Some("cargo install rho") && screen.matches("label:Copied") == Ok(true)
+    })
+    .unwrap();
+}
+
+#[test]
 fn the_docs_link_opens_the_overview_and_its_neighbors() {
     let mut app = open(1280.0);
     app.press("text:Read the docs").unwrap();

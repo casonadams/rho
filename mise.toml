@@ -2,7 +2,7 @@
 "github:nextest-rs/nextest" = { version = "0.9.149", version_prefix = "cargo-nextest-" }
 "cargo:cccc-cli" = "1.9.2"
 jq = "1.7.1"
-"github:longbridge/nsh" = "0.6.1"
+"github:longbridge/nsh" = "0.8.1"
 "aqua:linebender/resvg" = "0.50.0"
 
 # Cargo is quiet (no per-crate compile lines) when CI is set, as rho's bash tool and CI runners set

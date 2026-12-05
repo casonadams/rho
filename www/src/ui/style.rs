@@ -194,9 +194,12 @@ pub fn command_line(command: &'static str) -> impl IntoElement {
                 .hover(|s| s.bg(rgba(0xffffff1a)))
                 .focus_visible(|s| s.outline(px(2.0)).outline_color(move || theme().ring))
                 .on_press(move || {
-                    set_clipboard(command);
-                    copied.set(true);
+                    let write = set_clipboard(command);
                     spawn(async move {
+                        if write.await == ClipboardWrite::Failed {
+                            return;
+                        }
+                        copied.set(true);
                         timer(std::time::Duration::from_millis(1600)).await;
                         copied.set(false);
                     });
