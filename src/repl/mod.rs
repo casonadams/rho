@@ -53,10 +53,18 @@ pub(crate) async fn built_session_and_engine(
         provider: provider.to_string(),
         model: model.to_string(),
         sessions_dir: dir.join("sessions"),
+        auth_file: dir.join("auth.json"),
         ..Default::default()
     };
-    let auth_store = crate::auth::AuthStore::default();
+    let mut auth_store = crate::auth::AuthStore::load(&config.auth_file).unwrap();
+    if provider
+        .parse::<rho_harness_core::provider::ProviderId>()
+        .is_ok_and(|id| id.api_key_env().is_some())
+    {
+        auth_store.set_key(provider, "test-key").unwrap();
+    }
     let engine = crate::engine::builder::AgentEngineBuilder::new(config.clone(), auth_store.clone())
+        .base_dir(dir.to_path_buf())
         .build()
         .await
         .unwrap();

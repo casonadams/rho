@@ -138,10 +138,10 @@ fn modal_filter_fuzzy_matches_subsequences_ranked() {
         "Select Model",
         "",
         vec![
-            ModalOption::new("gemini-2.5-flash", Some("[antigravity]")),
-            ModalOption::new("gemini-3.8-flash", Some("[antigravity]")),
-            ModalOption::new("gemini-3.1-pro", Some("[antigravity]")),
-            ModalOption::new("claude-sonnet-4-6", Some("[antigravity]")),
+            ModalOption::new("gemini-2.5-flash", Some("[gemini]")),
+            ModalOption::new("gemini-3.8-flash", Some("[gemini]")),
+            ModalOption::new("gemini-3.1-pro", Some("[gemini]")),
+            ModalOption::new("claude-sonnet-4-6", Some("[claude]")),
         ],
     )
     .with_search(true);

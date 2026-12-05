@@ -2,8 +2,8 @@
 
 use super::ModelCatalog;
 use super::builders::{
-    build_antigravity_model, build_api_key_model, build_chatgpt_model, build_claude_code_model,
-    build_local_ollama_model, resolve_provider_key, validate_custom_provider_url,
+    build_api_key_model, build_chatgpt_model, build_claude_code_model, build_local_ollama_model, resolve_provider_key,
+    validate_custom_provider_url,
 };
 use super::openai::OpenAiClient;
 use crate::auth::AuthStore;
@@ -182,7 +182,6 @@ fn build_builtin_model(request: &ModelRequest<'_>, auth_store: &AuthStore) -> Re
     let (provider, connection) = (request.provider, request.connection);
     match provider {
         ProviderId::Local => build_local_ollama_model(request.model),
-        ProviderId::Antigravity => Ok(build_antigravity_model(request, auth_store)),
         ProviderId::ClaudeCode => {
             resolve_provider_key(provider, connection, auth_store)?;
             Ok(build_claude_code_model(request))

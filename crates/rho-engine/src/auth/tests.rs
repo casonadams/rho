@@ -50,21 +50,17 @@ fn account_ids_come_from_the_login_then_the_token() {
     let (_dir, mut store) = crate::test_support::temp_auth_store();
     store
         .set_credential(
-            "antigravity:me@work.com",
-            crate::test_support::oauth_login("tok", Some("proj-abc"), Some("me@work.com")),
+            "chatgpt:me@work.com",
+            crate::test_support::oauth_login("tok", Some("acct-abc"), Some("me@work.com")),
         )
         .unwrap();
-    store.set_credential("antigravity", login_as(None)).unwrap();
     store.set_key("chatgpt", "sk-plain").unwrap();
 
-    assert_eq!(store.account_id("antigravity:me@work.com").as_deref(), Some("proj-abc"));
-    assert_eq!(store.account_id("antigravity"), None);
-    assert_eq!(store.account_id("chatgpt"), None);
-    assert_eq!(store.antigravity_project("antigravity:me@work.com"), "proj-abc");
     assert_eq!(
-        store.antigravity_project("antigravity"),
-        crate::auth::antigravity::default_project_id()
+        store.chatgpt_account_id("chatgpt:me@work.com", "tok").as_deref(),
+        Some("acct-abc")
     );
+    assert_eq!(store.account_id("chatgpt"), None);
     assert_eq!(store.chatgpt_account_id("chatgpt", "sk-plain"), None);
 }
 
@@ -127,7 +123,7 @@ async fn env_references_in_api_keys_are_expanded() {
     Some("sk-ant-api03-test");
     "api key"
 )]
-#[test_case("antigravity", StoredCredential::oauth("stale_token", None, Some(1799999999000)), None; "oauth without refresh token")]
+#[test_case("chatgpt", StoredCredential::oauth("stale_token", None, Some(1799999999000)), None; "oauth without refresh token")]
 #[test_case("claude:me@work.com", StoredCredential::oauth("stale_token", None, Some(1_000)), None; "expired account oauth")]
 #[tokio::test]
 async fn force_refresh_returns_api_keys_and_rejects_oauth_without_refresh_token(
@@ -151,9 +147,9 @@ async fn force_refresh_returns_api_keys_and_rejects_oauth_without_refresh_token(
 
 #[tokio::test]
 async fn expired_oauth_token_that_cannot_refresh_is_an_error() {
-    let (_file, mut store) = store_with("antigravity", StoredCredential::oauth("stale_token", None, Some(1_000)));
+    let (_file, mut store) = store_with("chatgpt", StoredCredential::oauth("stale_token", None, Some(1_000)));
 
-    assert!(store.get_key("antigravity").await.is_err());
+    assert!(store.get_key("chatgpt").await.is_err());
 }
 
 fn auth_file_with(content: &str) -> TestFile {

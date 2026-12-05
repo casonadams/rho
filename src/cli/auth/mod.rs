@@ -45,10 +45,7 @@ fn resolve_login_target(provider: Option<&str>, config: &Config, auth_store: &Au
 }
 
 fn is_default_oauth_provider(id: ProviderId) -> bool {
-    matches!(
-        id,
-        ProviderId::ChatGpt | ProviderId::Antigravity | ProviderId::ClaudeCode
-    )
+    matches!(id, ProviderId::ChatGpt | ProviderId::ClaudeCode)
 }
 
 fn should_default_oauth(id: ProviderId) -> Result<bool> {

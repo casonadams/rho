@@ -156,8 +156,8 @@ Web tools, search providers, MCP, and permissions can be configured in `config.t
 Comprehensive guides are organized in [`docs/`](docs/):
 
 - **[Providers, Configuration & Skills](docs/configuration.md)**
-  - Authentication for 13+ providers (ChatGPT, Claude, Antigravity,
-    Anthropic, Gemini, DeepSeek, Local Ollama, and more).
+  - Subscription sign-in for ChatGPT and Claude, plus API keys for providers
+    such as Anthropic, Gemini, and DeepSeek.
   - Live model lists and context windows fetched from each provider every
     session, so new models need no rho update.
   - Custom OpenAI-compatible endpoints with private network protection.

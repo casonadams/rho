@@ -655,7 +655,7 @@ fn login_selector_navigates_with_arrows() {
 
 #[test]
 fn login_selector_filters_with_fuzzy_search() {
-    let (mut controller, _temp) = setup_login_controller("antigravity");
+    let (mut controller, _temp) = setup_login_controller("claude");
     send_modal_char(&mut controller, 'g');
     send_modal_char(&mut controller, 'r');
     send_modal_char(&mut controller, 'o');

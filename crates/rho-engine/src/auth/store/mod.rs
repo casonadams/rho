@@ -222,7 +222,7 @@ pub struct Login {
 }
 
 impl AuthStore {
-    /// The account id an OAuth login stores: the ChatGPT account or the Antigravity project.
+    /// The account id stored on an OAuth login.
     pub fn account_id(&self, connection: &str) -> Option<String> {
         match self.get_credential(connection) {
             Some(StoredCredential::OAuth {
@@ -236,12 +236,6 @@ impl AuthStore {
     pub fn chatgpt_account_id(&self, connection: &str, token: &str) -> Option<String> {
         self.account_id(connection)
             .or_else(|| crate::auth::oauth::extract_chatgpt_account_id(token))
-    }
-
-    /// The login's Cloud Code project, else the project shared by logins without one.
-    pub fn antigravity_project(&self, connection: &str) -> String {
-        self.account_id(connection)
-            .unwrap_or_else(crate::auth::antigravity::default_project_id)
     }
 }
 

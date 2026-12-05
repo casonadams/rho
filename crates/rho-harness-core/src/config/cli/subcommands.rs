@@ -4,7 +4,7 @@ use clap::Subcommand;
 pub enum Commands {
     /// Verify an API key or explicitly start subscription OAuth
     Login {
-        /// Provider name (e.g. anthropic, openai, openrouter, chatgpt, claude, antigravity)
+        /// Provider name (e.g. anthropic, openai, openrouter, chatgpt, claude, gemini)
         provider: Option<String>,
         /// Read API key from standard input instead of terminal prompt
         #[arg(long)]

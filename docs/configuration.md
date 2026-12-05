@@ -7,13 +7,12 @@ and declarative skills in `rho`.
 
 ## Providers & Authentication
 
-`rho` supports 13+ AI providers via subscription OAuth, API keys, and local
+`rho` supports these providers via subscription OAuth, API keys, and local
 inference:
 
 | Provider       | Auth Type          | Configuration / Login                             |
 | :------------- | :----------------- | :------------------------------------------------ |
 | `chatgpt`      | Subscription OAuth | `rho login chatgpt` (OAuth PKCE)                  |
-| `antigravity`  | Google OAuth       | `rho login antigravity` (OAuth PKCE)              |
 | `claude`       | Subscription OAuth | `rho login claude` (OAuth PKCE)                   |
 | `openrouter`   | OAuth or API Key   | `OPENROUTER_API_KEY` or `rho login openrouter`    |
 | `anthropic`    | API Key            | `ANTHROPIC_API_KEY` or `rho login anthropic`      |
@@ -73,8 +72,6 @@ up without updating rho. Nothing is written to disk.
   `context_window`; Gemini: `inputTokenLimit`; OpenRouter, Groq, DeepSeek,
   Mistral, xAI, Cohere: their documented fields; local Ollama: `/api/show` and
   `/api/ps`; Ollama Cloud: `/api/show` on ollama.com with your key).
-- Google Antigravity has no public model-list API, so rho merges its live
-  runtime catalog with a small fallback list.
 - Offline, you can still switch with `/model <provider>/<model>`.
 
 rho also has no built-in default model. Until you pick one with `/model`
@@ -296,7 +293,7 @@ rho config models.guard none
 
 ### Failed Requests
 
-Each model request in a turn is retried on its own when it fails with a network error, a rate limit (HTTP 429), an overloaded or failing provider (HTTP 408, 500, 502, 503, 504, 529, or an `overloaded_error`/`api_error` stream event), a provider stream that goes idle for 300 seconds, or no response within 120 seconds: up to 3 attempts, announced as `[Model request failed (...); retrying in 2s (1/2)...]`. The wait honors the provider's `retry-after-ms` or `Retry-After` header (seconds or any HTTP date format), capped at 60 seconds, and otherwise backs off 2s then 4s. A 429 or 5xx that asks for a longer wait, or a hard quota (Antigravity's "Individual quota reached", OpenAI's `insufficient_quota`, ChatGPT's `usage_limit_reached`), fails immediately instead. A context-window overflow is not retried as-is: the context is compacted and the turn carries on (up to three compactions per turn); a turn that still overflows fails, keeping its prompt and saved steps, so send a follow-up such as "continue" instead of resubmitting the prompt. Text streamed by the failed attempt may appear again. Each finished step of a turn (a model response and its tool results) is appended to the session file as soon as it completes, along with the tool audit events, so a failed turn, an Esc interrupt, a crash, or a killed terminal keeps that work as a checkpoint; the next prompt continues from it, and the work joins the conversation history when a turn completes or when the conversation is compacted (automatically, after a context overflow, or with `/compact`); a turn that stopped mid-tool gets a short note saying so. A step still waiting on its tools is dropped. Failed turns also record the error (`run_failed`) in the session log.
+Each model request in a turn is retried on its own when it fails with a network error, a rate limit (HTTP 429), an overloaded or failing provider (HTTP 408, 500, 502, 503, 504, 529, or an `overloaded_error`/`api_error` stream event), a provider stream that goes idle for 300 seconds, or no response within 120 seconds: up to 3 attempts, announced as `[Model request failed (...); retrying in 2s (1/2)...]`. The wait honors the provider's `retry-after-ms` or `Retry-After` header (seconds or any HTTP date format), capped at 60 seconds, and otherwise backs off 2s then 4s. A 429 or 5xx that asks for a longer wait, or a hard quota (OpenAI's `insufficient_quota`, ChatGPT's `usage_limit_reached`), fails immediately instead. A context-window overflow is not retried as-is: the context is compacted and the turn carries on (up to three compactions per turn); a turn that still overflows fails, keeping its prompt and saved steps, so send a follow-up such as "continue" instead of resubmitting the prompt. Text streamed by the failed attempt may appear again. Each finished step of a turn (a model response and its tool results) is appended to the session file as soon as it completes, along with the tool audit events, so a failed turn, an Esc interrupt, a crash, or a killed terminal keeps that work as a checkpoint; the next prompt continues from it, and the work joins the conversation history when a turn completes or when the conversation is compacted (automatically, after a context overflow, or with `/compact`); a turn that stopped mid-tool gets a short note saying so. A step still waiting on its tools is dropped. Failed turns also record the error (`run_failed`) in the session log.
 
 ---
 

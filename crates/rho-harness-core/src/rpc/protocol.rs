@@ -299,8 +299,8 @@ mod tests {
         "create session"
     )]
     #[test_case(
-        r#"{"type":"auth_login","provider":"antigravity"}"#,
-        RpcCommand::AuthLogin { provider: "antigravity".to_string() };
+        r#"{"type":"auth_login","provider":"chatgpt"}"#,
+        RpcCommand::AuthLogin { provider: "chatgpt".to_string() };
         "auth login"
     )]
     #[test_case(

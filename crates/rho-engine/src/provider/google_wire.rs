@@ -1,15 +1,12 @@
-//! Google Generative Language wire format and the SSE parser shared by Gemini and Antigravity.
-//!
-//! `StreamChunk` accepts both the bare Gemini body and Antigravity's `{"response": ...}` envelope;
-//! `ThoughtReplay` is the one behavior that differs between the two.
+//! Google Generative Language wire format and SSE parser.
 
-use crate::antigravity::request::sanitize_tool_call_id;
 use crate::engine::metrics::types::Usage;
+use crate::gemini::contents::sanitize_tool_call_id;
 use crate::provider::adapter::{FinishReason, ModelStreamEvent};
 use crate::provider::error::{HttpFailure, classify_stream_error};
-use crate::provider::sse::{SseEvents, SseLineDecoder, SseStreamParser, sse_line_feed};
+use crate::provider::sse::{SseEvents, SseLineDecoder, SseStreamParser, push_reasoning_block, sse_line_feed};
 use rho_harness_core::error::AppError;
-use rho_harness_core::model::{Reasoning, ToolCall, ToolFunction};
+use rho_harness_core::model::{ToolCall, ToolFunction};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -71,16 +68,7 @@ pub(crate) struct UsageMetadata {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct StreamChunk {
     #[serde(default)]
-    pub(crate) response: Option<StreamResponseBody>,
-    #[serde(flatten)]
-    pub(crate) direct: StreamResponseBody,
-    #[serde(default)]
     pub(crate) error: Option<StreamError>,
-}
-
-#[derive(Deserialize, Debug, Default)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct StreamResponseBody {
     #[serde(default)]
     pub(crate) candidates: Vec<StreamCandidate>,
     #[serde(default)]
@@ -153,21 +141,10 @@ fn stream_error(error: &StreamError) -> AppError {
     }
 }
 
-/// How a Google dialect hands streamed thoughts back to the caller.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ThoughtReplay {
-    /// Emit a `ReasoningBlock` with the thought signature after each run of thoughts.
-    #[default]
-    ReasoningBlocks,
-    /// Only carry the thought signature onto the next tool call.
-    ToolCallSignature,
-}
-
 /// Incremental parser for `streamGenerateContent?alt=sse`.
 #[derive(Default)]
 pub struct GoogleSseParser {
     decoder: SseLineDecoder,
-    thoughts: ThoughtReplay,
     reasoning_text: String,
     reasoning_signature: Option<String>,
     trailing_signature: Option<String>,
@@ -179,13 +156,6 @@ pub struct GoogleSseParser {
 }
 
 impl GoogleSseParser {
-    pub(crate) fn new(thoughts: ThoughtReplay) -> Self {
-        Self {
-            thoughts,
-            ..Self::default()
-        }
-    }
-
     sse_line_feed!();
 
     fn flush_reasoning(&mut self, events: &mut SseEvents) {
@@ -194,10 +164,8 @@ impl GoogleSseParser {
         if sig.is_some() {
             self.trailing_signature = sig.clone();
         }
-        if self.thoughts == ThoughtReplay::ReasoningBlocks && (!text.is_empty() || sig.is_some()) {
-            events.push(Ok(ModelStreamEvent::ReasoningBlock(Reasoning::new_with_signature(
-                text, sig,
-            ))));
+        if !text.is_empty() || sig.is_some() {
+            push_reasoning_block(events, text, sig);
         }
     }
 
@@ -301,14 +269,13 @@ impl GoogleSseParser {
             events.push(Err(stream_error(error)));
             return;
         }
-        let body = chunk.response.unwrap_or(chunk.direct);
-        if let Some(metadata) = body.usage_metadata.as_ref() {
+        if let Some(metadata) = chunk.usage_metadata.as_ref() {
             self.latest_usage = Some(usage_from_metadata(metadata));
         }
-        if body.candidates.is_empty() && self.finish_seen {
+        if chunk.candidates.is_empty() && self.finish_seen {
             self.report_usage(events);
         }
-        for candidate in body.candidates {
+        for candidate in chunk.candidates {
             self.handle_candidate(candidate, events);
         }
     }

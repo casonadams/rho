@@ -1,8 +1,9 @@
 //! Shared SSE line framing, stream unfolding, and completion aggregation for
-//! provider streaming implementations (OpenAI-compatible, Claude, Antigravity, ChatGPT).
+//! provider streaming implementations (OpenAI-compatible, Claude, Gemini, ChatGPT).
 
 use futures::{Stream, StreamExt, stream};
 use rho_harness_core::error::AppError;
+use rho_harness_core::model::Reasoning;
 use std::pin::Pin;
 use std::time::Duration;
 
@@ -10,6 +11,12 @@ use crate::engine::metrics::StructuralUsage;
 use crate::provider::adapter::{ModelCompletionResponse, ModelStreamEvent};
 
 pub type SseEvents = Vec<Result<ModelStreamEvent, AppError>>;
+
+pub(crate) fn push_reasoning_block(events: &mut SseEvents, text: String, signature: Option<String>) {
+    events.push(Ok(ModelStreamEvent::ReasoningBlock(Reasoning::new_with_signature(
+        text, signature,
+    ))));
+}
 
 pub const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 

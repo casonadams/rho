@@ -1,14 +1,9 @@
 //! Live model discovery: each provider's model-list API, fetched on demand.
 
-pub mod antigravity;
 pub(crate) mod fetch;
-pub mod presets;
 
 #[cfg(test)]
 mod tests;
-
-pub use antigravity::sort_models_newest_first;
-pub use presets::{antigravity_preset_models, format_context_tokens};
 
 use crate::auth::AuthStore;
 use crate::claude::http::ClaudeAuth;
@@ -39,6 +34,42 @@ impl DiscoveredModel {
     }
 }
 
+fn model_recency_key(id: &str) -> (u32, u32) {
+    let mut tokens = id.split('-');
+    while let Some(token) = tokens.next() {
+        if let Some((major, minor)) = token.split_once('.')
+            && let (Ok(major), Ok(minor)) = (major.parse(), minor.parse())
+        {
+            return (major, minor);
+        }
+        if let Ok(major) = token.parse() {
+            let minor = tokens.next().and_then(|next| next.parse().ok()).unwrap_or(0);
+            return (major, minor);
+        }
+    }
+    (0, 0)
+}
+
+/// Newest (highest version number) first; ties keep input order.
+pub fn sort_models_newest_first(mut models: Vec<DiscoveredModel>) -> Vec<DiscoveredModel> {
+    models.sort_by_key(|model| std::cmp::Reverse(model_recency_key(&model.id)));
+    models
+}
+
+pub fn format_context_tokens(ctx: usize) -> String {
+    if ctx.is_power_of_two() {
+        if ctx >= 1024 * 1024 {
+            format!("{}M ctx", ctx / (1024 * 1024))
+        } else {
+            format!("{}k ctx", ctx / 1024)
+        }
+    } else if ctx >= 1_000_000 {
+        format!("{}M ctx", ctx / 1_000_000)
+    } else {
+        format!("{}k ctx", ctx / 1000)
+    }
+}
+
 /// The login used to list `provider`'s models: its default login, else any other account.
 fn list_connection(auth: &AuthStore, provider: ProviderId) -> String {
     auth.logins(provider)
@@ -57,12 +88,6 @@ fn chatgpt_account_id(auth: &AuthStore, token: &str) -> Option<String> {
     auth.chatgpt_account_id(&list_connection(auth, ProviderId::ChatGpt), token)
 }
 
-async fn discover_antigravity(auth: &mut AuthStore) -> Result<Vec<DiscoveredModel>> {
-    let token = require_key(auth, ProviderId::Antigravity).await?;
-    let project_id = auth.antigravity_project(&list_connection(auth, ProviderId::Antigravity));
-    Ok(fetch::fetch_antigravity(&token, &project_id).await)
-}
-
 async fn discover_builtin(provider: ProviderId, mut auth: AuthStore) -> Result<Vec<DiscoveredModel>> {
     match provider {
         ProviderId::Local => fetch::fetch_ollama(&crate::ollama::local::local_host(), None, "local").await,
@@ -70,7 +95,6 @@ async fn discover_builtin(provider: ProviderId, mut auth: AuthStore) -> Result<V
             let key = require_key(&mut auth, provider).await?;
             fetch::fetch_ollama(OLLAMA_CLOUD_HOST, Some(&key), provider.as_str()).await
         }
-        ProviderId::Antigravity => discover_antigravity(&mut auth).await,
         ProviderId::ClaudeCode | ProviderId::Anthropic => {
             let token = require_key(&mut auth, provider).await?;
             let mode = if provider == ProviderId::ClaudeCode {

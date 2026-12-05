@@ -4,7 +4,6 @@ use rho_harness_core::provider::ProviderId;
 use test_case::test_case;
 
 #[test_case(Some("Google"), "anthropic", "gemini"; "google alias")]
-#[test_case(Some("google-antigravity"), "anthropic", "antigravity"; "antigravity alias")]
 #[test_case(None, "GROQ", "groq"; "default is lowercased")]
 #[test_case(Some("acme"), "anthropic", "acme"; "custom name")]
 #[test_case(Some("Acme Cloud"), "anthropic", "acme cloud"; "custom name with space")]
@@ -121,7 +120,6 @@ async fn login_provider_key_stdin_without_provider_fails() {
 }
 
 #[test_case(ProviderId::ChatGpt, true; "chatgpt")]
-#[test_case(ProviderId::Antigravity, true; "antigravity")]
 #[test_case(ProviderId::ClaudeCode, true; "claude code")]
 #[test_case(ProviderId::OpenAi, false; "openai")]
 #[test_case(ProviderId::OpenRouter, false; "openrouter")]

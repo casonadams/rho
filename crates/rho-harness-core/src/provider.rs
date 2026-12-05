@@ -9,7 +9,6 @@ pub enum ProviderId {
     Anthropic,
     OpenAi,
     ChatGpt,
-    Antigravity,
     ClaudeCode,
     DeepSeek,
     Gemini,
@@ -87,14 +86,6 @@ const CHATGPT: ProviderInfo = info(
     SubscriptionOAuth,
     None,
 );
-const ANTIGRAVITY: ProviderInfo = info(
-    "antigravity",
-    &["google-antigravity"],
-    "Google Antigravity",
-    "Google Cloud Code Assist",
-    SubscriptionOAuth,
-    None,
-);
 const CLAUDE: ProviderInfo = info(
     "claude",
     &["claude-code", "claude-oauth"],
@@ -164,9 +155,8 @@ const COHERE: ProviderInfo = info(
 
 impl ProviderId {
     /// Every builtin provider, in the order logins and pickers list them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 13] = [
         Self::ChatGpt,
-        Self::Antigravity,
         Self::ClaudeCode,
         Self::OpenRouter,
         Self::Anthropic,
@@ -186,7 +176,6 @@ impl ProviderId {
             Self::Anthropic => &ANTHROPIC,
             Self::OpenAi => &OPENAI,
             Self::ChatGpt => &CHATGPT,
-            Self::Antigravity => &ANTIGRAVITY,
             Self::ClaudeCode => &CLAUDE,
             Self::DeepSeek => &DEEPSEEK,
             Self::Gemini => &GEMINI,

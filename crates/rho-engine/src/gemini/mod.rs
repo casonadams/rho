@@ -2,7 +2,9 @@
 //! and usage aggregation / billing window tracking for API key authentication.
 
 pub mod client;
+pub(crate) mod contents;
 pub mod request;
+mod schema;
 pub mod stream;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};

@@ -164,7 +164,7 @@ async fn help_is_emitted_through_the_renderer() {
 }
 
 #[test_case("chatgpt"; "chatgpt")]
-#[test_case("antigravity"; "antigravity")]
+#[test_case("gemini"; "gemini")]
 #[test_case("claude"; "claude")]
 #[tokio::test]
 async fn login_is_dispatched_without_collecting_credentials(provider: &str) {

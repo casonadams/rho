@@ -134,15 +134,11 @@ async fn dispatch_oauth(provider: ProviderId, operation: OAuthOperation<'_>) -> 
     match (provider, operation) {
         (ProviderId::ChatGpt, Login(callbacks)) => chatgpt::perform_openai_pkce(callbacks).await,
         (ProviderId::OpenRouter, Login(callbacks)) => openrouter::perform_openrouter_pkce(callbacks).await,
-        (ProviderId::Antigravity, Login(callbacks)) => super::antigravity::perform_login(callbacks).await,
         (ProviderId::ClaudeCode, Login(callbacks)) => super::claude::perform_login(callbacks).await,
         (_, Login(_)) => Err(AppError::Auth(format!(
             "OAuth login is not supported for provider '{provider}'"
         ))),
         (ProviderId::ChatGpt, Refresh { refresh_token, .. }) => chatgpt::refresh_openai_token(refresh_token).await,
-        (ProviderId::Antigravity, Refresh { credential, .. }) => {
-            super::antigravity::refresh_credential(credential).await
-        }
         (ProviderId::ClaudeCode, Refresh { credential, .. }) => super::claude::refresh_credential(credential).await,
         (_, Refresh { credential, .. }) => Ok(credential.clone()),
     }

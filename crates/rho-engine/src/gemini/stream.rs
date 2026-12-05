@@ -3,10 +3,10 @@
 //! Streams thinking deltas live and flushes `ModelStreamEvent::ReasoningBlock` with
 //! `thoughtSignature` so multi-turn Gemini sessions preserve reasoning continuity.
 
-use crate::provider::google_wire::{GoogleSseParser, ThoughtReplay};
+use crate::provider::google_wire::GoogleSseParser;
 
 pub fn sse_parser() -> GoogleSseParser {
-    GoogleSseParser::new(ThoughtReplay::ReasoningBlocks)
+    GoogleSseParser::default()
 }
 
 #[cfg(test)]

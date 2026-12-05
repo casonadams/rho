@@ -97,15 +97,15 @@ async fn test_quota_harness() -> (
     rho_test_support::TestDir,
 ) {
     let temp = rho_test_support::TestDir::new();
-    let (session, engine) = crate::repl::built_session_and_engine(&temp, "antigravity", "gemini-2.5-pro").await;
+    let (session, engine) = crate::repl::built_session_and_engine(&temp, "gemini", "gemini-2.5-pro").await;
     (engine, session, temp)
 }
 
 #[tokio::test]
 async fn update_footer_clears_quota_when_switching_to_unsupported_provider() {
     let (mut engine, mut session, _temp) = test_quota_harness().await;
-    let ag_key = rho_engine::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-    engine.quota().record_success(&ag_key, "85% (3h22m)".to_string());
+    let gemini_key = rho_engine::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
+    engine.quota().record_success(&gemini_key, "85% (3h22m)".to_string());
 
     let mut state = InteractiveState::default();
     update_footer(&mut state, &session, &engine);
@@ -147,7 +147,7 @@ async fn sync_turn_footer_updates_quota_and_detects_changes() {
     assert_eq!(controller.state().footer().quota, None);
     assert!(!sync_turn_footer(&mut controller, &engine));
 
-    let key = rho_engine::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
+    let key = rho_engine::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
     engine.quota().record_success(&key, "75% (1h30m)".to_string());
 
     assert!(sync_turn_footer(&mut controller, &engine));
@@ -165,7 +165,7 @@ async fn sync_idle_quota_updates_footer_when_quota_arrives_in_background() {
     assert!(!updated);
     assert_eq!(controller.state().footer().quota, None);
 
-    let key = rho_engine::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
+    let key = rho_engine::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
     engine.quota().record_success(&key, "88% (2h45m)".to_string());
 
     let updated = crate::repl::live::idle::sync_idle_quota(&mut controller, &mut batch, &engine).unwrap();

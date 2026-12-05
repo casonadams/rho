@@ -11,7 +11,7 @@ use wire::{ContentBlockStartPayload, ContentDeltaPayload, SseMessage};
 use crate::engine::metrics::StructuralUsage;
 use crate::engine::metrics::types::nonzero;
 use crate::provider::adapter::{FinishReason, ModelStreamEvent, streamed_tool_call};
-use crate::provider::sse::{SseEvents, SseLineDecoder, closed_before_terminal, sse_line_feed};
+use crate::provider::sse::{SseEvents, SseLineDecoder, closed_before_terminal, push_reasoning_block, sse_line_feed};
 use rho_harness_core::model::{Reasoning, ReasoningContent};
 use std::collections::HashMap;
 
@@ -195,9 +195,7 @@ impl SseParser {
         self.thinking_open = false;
         let text = std::mem::take(&mut self.thinking_text);
         let signature = self.thinking_signature.take().filter(|s| !s.is_empty());
-        events.push(Ok(ModelStreamEvent::ReasoningBlock(Reasoning::new_with_signature(
-            text, signature,
-        ))));
+        push_reasoning_block(events, text, signature);
     }
 
     fn close_tool_use_block(&mut self, index: usize, events: &mut SseEvents) {

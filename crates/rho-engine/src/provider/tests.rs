@@ -114,39 +114,6 @@ fn custom_provider_errors_name_the_failing_config(config: Config, model: &str, n
     assert!(error.to_string().contains(needle), "{error}");
 }
 
-fn make_discovered_models(ids: &[&str]) -> Vec<crate::provider::discovery::DiscoveredModel> {
-    ids.iter()
-        .map(|id| crate::provider::discovery::DiscoveredModel::new(id, id, ""))
-        .collect()
-}
-
-#[test]
-fn antigravity_collapse_sorts_newest_first() {
-    let live = [
-        "gemini-2.5-flash",
-        "gemini-3.8-flash-high",
-        "gemini-3.7-flash-low",
-        "gemini-3.8-flash-medium",
-        "claude-sonnet-4-6",
-        "gemini-2.5-pro",
-        "gemini-3.1-pro-low",
-    ];
-    let models = crate::provider::discovery::sort_models_newest_first(make_discovered_models(&live));
-    let ids: Vec<&str> = models.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(
-        ids,
-        vec![
-            "claude-sonnet-4-6",
-            "gemini-3.8-flash-high",
-            "gemini-3.8-flash-medium",
-            "gemini-3.7-flash-low",
-            "gemini-3.1-pro-low",
-            "gemini-2.5-flash",
-            "gemini-2.5-pro",
-        ]
-    );
-}
-
 #[test]
 fn claude_provider_builds_model_handle() {
     let dir = crate::test_support::TestDir::new();

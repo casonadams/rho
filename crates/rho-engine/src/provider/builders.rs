@@ -53,14 +53,6 @@ pub(super) fn build_chatgpt_model(request: &ModelRequest<'_>, auth_store: &AuthS
     )
 }
 
-pub(super) fn build_antigravity_model(request: &ModelRequest<'_>, auth_store: &AuthStore) -> ModelHandle {
-    let project_id = auth_store.antigravity_project(request.connection);
-    Arc::new(
-        crate::antigravity::AntigravityClient::with_token_provider(stored_tokens(request), project_id, request.model)
-            .with_effort(request.thinking_level),
-    )
-}
-
 pub(super) fn build_claude_code_model(request: &ModelRequest<'_>) -> ModelHandle {
     Arc::new(configure_claude(
         crate::claude::ClaudeClient::with_token_provider(stored_tokens(request), request.model),

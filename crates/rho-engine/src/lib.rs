@@ -9,7 +9,7 @@
 //! Module map:
 //! - `engine`: turn loop, runner sinks, compactor, context assembly, metrics.
 //! - `provider`: per-provider model handle construction and model catalogs.
-//! - `claude`, `antigravity`, `chatgpt`, `ollama`: provider wire protocols,
+//! - `claude`, `chatgpt`, `gemini`, `ollama`: provider wire protocols,
 //!   SSE streaming, quota parsing, and OAuth flows (`auth`).
 //! - `tools`: built-in tools (bash, read, edit, write, fd, rg, web) and
 //!   shared plumbing (truncation, atomic writes, HTTP singletons).
@@ -20,7 +20,6 @@
 //!
 //! See `ARCHITECTURE.md` at the repository root for the execution loops.
 
-pub mod antigravity;
 pub mod auth;
 pub mod chatgpt;
 pub mod claude;

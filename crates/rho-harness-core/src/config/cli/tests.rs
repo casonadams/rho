@@ -92,7 +92,7 @@ fn help_matches_documented_auth_sessions_limits_and_context() {
     for expected in [
         "openai",
         "chatgpt",
-        "antigravity",
+        "gemini",
         "claude",
         "explicit login required",
         "provider default when omitted",

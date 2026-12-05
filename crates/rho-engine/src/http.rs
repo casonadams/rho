@@ -123,7 +123,6 @@ mod tests {
             bearer(secret).unwrap_err(),
             crate::claude::http::claude_headers(crate::claude::http::ClaudeAuth::Login, secret).unwrap_err(),
             crate::claude::http::claude_headers(crate::claude::http::ClaudeAuth::ApiKey, secret).unwrap_err(),
-            crate::antigravity::client::http::antigravity_headers(secret).unwrap_err(),
         ];
         for failure in failures {
             assert!(

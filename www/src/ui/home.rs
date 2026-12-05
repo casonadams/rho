@@ -22,12 +22,12 @@ const SCREENS: [(&str, ImageAsset, &str); 4] = [
     (
         "Models",
         asset!("screens/modal-model.svg"),
-        "Pick any model from 13+ providers; live model lists need no rho update.",
+        "Pick from your providers' live model lists; new models need no rho update.",
     ),
     (
         "Login",
         asset!("screens/modal-login.svg"),
-        "Sign in with a subscription (Claude, ChatGPT, Gemini) or an API key.",
+        "Sign in with a Claude or ChatGPT subscription, or use an API key.",
     ),
 ];
 

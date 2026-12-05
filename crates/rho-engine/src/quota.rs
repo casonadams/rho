@@ -1,5 +1,5 @@
 //! Rolling-window quota display shared by the provider usage endpoints
-//! (Claude, ChatGPT, Antigravity).
+//! (Claude, ChatGPT).
 
 use chrono::{DateTime, Duration, Utc};
 use serde_json::Value;

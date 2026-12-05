@@ -1,7 +1,6 @@
 use futures::future::{BoxFuture, FutureExt};
 use std::sync::Arc;
 
-use rho_harness_core::auth::StoredCredential;
 use rho_harness_core::provider::{ModelRoute, ProviderId};
 
 use super::AgentEngine;
@@ -14,7 +13,6 @@ pub struct QuotaEndpoints {
     pub claude_usage: String,
     pub chatgpt_usage: String,
     pub ollama_host: String,
-    pub antigravity: Vec<String>,
 }
 
 impl Default for QuotaEndpoints {
@@ -23,7 +21,6 @@ impl Default for QuotaEndpoints {
             claude_usage: crate::claude::quota::USAGE_ENDPOINT.to_string(),
             chatgpt_usage: crate::chatgpt::USAGE_ENDPOINT.to_string(),
             ollama_host: crate::ollama::CLOUD_HOST.to_string(),
-            antigravity: crate::antigravity::client::resolve_endpoints(None),
         }
     }
 }
@@ -35,7 +32,6 @@ impl QuotaEndpoints {
             claude_usage: base.to_string(),
             chatgpt_usage: base.to_string(),
             ollama_host: base.to_string(),
-            antigravity: vec![base.to_string()],
         }
     }
 }
@@ -44,11 +40,7 @@ fn quota_provider(route: &ModelRoute) -> Option<ProviderId> {
     route.connection.provider_id().filter(|id| {
         matches!(
             id,
-            ProviderId::OllamaCloud
-                | ProviderId::Antigravity
-                | ProviderId::ChatGpt
-                | ProviderId::ClaudeCode
-                | ProviderId::Gemini
+            ProviderId::OllamaCloud | ProviderId::ChatGpt | ProviderId::ClaudeCode | ProviderId::Gemini
         )
     })
 }
@@ -64,10 +56,6 @@ impl AgentEngine {
         let model = route.model.clone();
         Some(match provider {
             ProviderId::OllamaCloud => do_refresh_ollama_quota(auth, quota, key(None), endpoints.ollama_host).boxed(),
-            ProviderId::Antigravity => {
-                let key = key(Some(&model));
-                do_refresh_antigravity_quota(auth, quota, key, model, endpoints.antigravity).boxed()
-            }
             ProviderId::ChatGpt => do_refresh_chatgpt_quota(auth, quota, key(None), endpoints.chatgpt_usage).boxed(),
             ProviderId::ClaudeCode => {
                 let key = key(Some(&model));
@@ -145,54 +133,6 @@ fn record_quota_result(quota: &QuotaTracker, key: &QuotaKey, display: Option<Str
     }
 }
 
-fn is_synthetic_project_id(id: &str) -> bool {
-    let trimmed = id.trim();
-    trimmed.is_empty() || uuid::Uuid::parse_str(trimmed).is_ok()
-}
-
-/// Caches the discovered project on the login; a failed write only means the next refresh
-/// discovers it again, so the quota fetch goes ahead either way.
-fn cache_antigravity_project(store: &mut AuthStore, connection: &str, discovered: &str) {
-    if let Some(mut cred) = store.get_credential(connection).cloned() {
-        if let StoredCredential::OAuth { ref mut account_id, .. } = cred {
-            *account_id = Some(discovered.to_string());
-        }
-        if let Err(err) = store.set_credential(connection, cred) {
-            tracing::warn!(connection, error = %err, "could not cache the antigravity project");
-        }
-    }
-}
-
-/// The login's token and its Cloud Code project, possibly a synthetic placeholder.
-async fn resolve_antigravity_credentials(
-    auth_store: &tokio::sync::Mutex<AuthStore>,
-    connection: &str,
-) -> Option<(String, String)> {
-    let mut store = auth_store.lock().await;
-    let token = store.get_key(connection).await.ok().flatten()?;
-    Some((token, store.antigravity_project(connection)))
-}
-
-/// The stored project when it is real, else one discovered from Cloud Code and cached on the login.
-async fn antigravity_project(
-    auth_store: &tokio::sync::Mutex<AuthStore>,
-    connection: &str,
-    endpoints: &[String],
-    token: &str,
-    stored: String,
-) -> String {
-    if !is_synthetic_project_id(&stored) {
-        return stored;
-    }
-    match crate::antigravity::client::discovery::load_project_id_from_endpoints(endpoints, token).await {
-        Some(discovered) if !is_synthetic_project_id(&discovered) => {
-            cache_antigravity_project(&mut *auth_store.lock().await, connection, &discovered);
-            discovered
-        }
-        _ => stored,
-    }
-}
-
 async fn resolve_token(auth_store: &tokio::sync::Mutex<AuthStore>, connection: &str) -> Option<String> {
     auth_store.lock().await.get_key(connection).await.ok().flatten()
 }
@@ -239,33 +179,6 @@ where
     auth_store.lock().await.force_refresh(connection).await.ok()?;
     let fresh = resolve(auth_store, connection).await?;
     fetch(fresh).await
-}
-
-async fn do_refresh_antigravity_quota(
-    auth_store: Arc<tokio::sync::Mutex<AuthStore>>,
-    quota: QuotaTracker,
-    key: QuotaKey,
-    target_model: String,
-    endpoints: Vec<String>,
-) {
-    let connection = key.connection.clone();
-    let (store, connection, model, endpoints) = (
-        &*auth_store,
-        connection.as_str(),
-        target_model.as_str(),
-        endpoints.as_slice(),
-    );
-    refresh_quota(
-        store,
-        &quota,
-        key,
-        resolve_antigravity_credentials,
-        |(token, stored)| async move {
-            let project = antigravity_project(store, connection, endpoints, &token, stored).await;
-            crate::antigravity::quota::fetch_quota_from_endpoints(endpoints, &token, &project, model).await
-        },
-    )
-    .await;
 }
 
 async fn do_refresh_chatgpt_quota(
@@ -341,58 +254,18 @@ async fn do_refresh_gemini_quota(
 mod tests {
     use super::*;
     use crate::test_support::{oauth_login, temp_auth_store};
-
-    #[test]
-    fn synthetic_project_id_detection() {
-        assert!(is_synthetic_project_id(""));
-        assert!(is_synthetic_project_id("   "));
-        let uuid_id = crate::auth::antigravity::stable_project_id("user@example.com");
-        assert!(is_synthetic_project_id(&uuid_id));
-        assert!(!is_synthetic_project_id("earnest-shoreline-k4tm7"));
-        assert!(!is_synthetic_project_id("my-gcp-project-123"));
-    }
-
-    #[test]
-    fn update_antigravity_project_updates_oauth_credential() {
-        let (_dir, mut store) = temp_auth_store();
-        cache_antigravity_project(&mut store, "antigravity", "discovered-proj");
-        store
-            .set_credential("antigravity", oauth_login("tok", None, None))
-            .unwrap();
-        cache_antigravity_project(&mut store, "antigravity", "discovered-proj");
-
-        assert_eq!(store.account_id("antigravity"), Some("discovered-proj".into()));
-    }
+    use rho_harness_core::auth::StoredCredential;
 
     #[test]
     fn record_quota_result_updates_tracker() {
         let tracker = QuotaTracker::default();
-        let key = QuotaKey::new("antigravity", Some("gemini-2.5-flash"));
+        let key = QuotaKey::new("gemini", Some("gemini-2.5-flash"));
         record_quota_result(&tracker, &key, Some("80% (2h)".into()));
         assert_eq!(tracker.display_for(&key), Some("80% (2h)".into()));
 
-        let failed_key = QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
+        let failed_key = QuotaKey::new("gemini", Some("gemini-2.5-pro"));
         record_quota_result(&tracker, &failed_key, None);
         assert_eq!(tracker.display_for(&failed_key), None);
-    }
-
-    #[tokio::test]
-    async fn antigravity_project_prefers_a_real_stored_project_then_discovery() {
-        let (_dir, auth_store) = temp_auth_store();
-        let store = tokio::sync::Mutex::new(auth_store);
-        assert_eq!(resolve_antigravity_credentials(&store, "antigravity").await, None);
-
-        let login = oauth_login("tok-123", None, None);
-        store.lock().await.set_credential("antigravity", login).unwrap();
-        let (token, stored) = resolve_antigravity_credentials(&store, "antigravity").await.unwrap();
-        let default_project = crate::auth::antigravity::default_project_id();
-        assert_eq!((token.as_str(), stored.as_str()), ("tok-123", default_project.as_str()));
-
-        let unreachable = ["http://127.0.0.1:9".to_string()];
-        let project =
-            |stored: &str| antigravity_project(&store, "antigravity", &unreachable, "tok-123", stored.to_string());
-        assert_eq!(project("prod-gcp-project").await, "prod-gcp-project");
-        assert_eq!(project(&default_project).await, default_project);
     }
 
     #[tokio::test]
@@ -448,20 +321,6 @@ mod tests {
     }
 
     const UNREACHABLE: &str = "http://127.0.0.1:9";
-
-    #[tokio::test]
-    async fn do_refresh_antigravity_quota_branches() {
-        let login = oauth_login("ya29.token", Some("custom-proj"), None);
-        run_refresh_branches(
-            QuotaKey::new("antigravity", Some("gemini-2.5-pro")),
-            |store, quota, key| {
-                let endpoints = vec![UNREACHABLE.to_string()];
-                do_refresh_antigravity_quota(store, quota, key, "gemini-2.5-pro".into(), endpoints)
-            },
-            Some(login),
-        )
-        .await;
-    }
 
     #[tokio::test]
     async fn do_refresh_chatgpt_and_claude_quota_branches() {
@@ -532,8 +391,8 @@ mod tests {
             crate::engine::eval::mock::MockEngineConfig::new(
                 &temp,
                 rho_harness_core::config::Config {
-                    provider: "antigravity".into(),
-                    model: "gemini-2.5-flash".into(),
+                    provider: "claude".into(),
+                    model: "claude-sonnet-4-6".into(),
                     ..Default::default()
                 },
             ),

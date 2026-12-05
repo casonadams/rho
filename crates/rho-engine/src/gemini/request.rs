@@ -5,12 +5,11 @@
 //! `includeThoughts`, per-call `thoughtSignature` validation & replay, function call IDs,
 //! multimodal `functionResponse.parts`, and `parametersJsonSchema` tool declarations.
 
-use crate::antigravity::request::contents::{
+use super::contents::{
     Content, FunctionCall, FunctionResponse, FunctionResponsePart, InlineData, Part, SKIP_THOUGHT_SIGNATURE,
-    append_turn, finish_contents, part_text, tool_result_text_and_images,
+    append_turn, finish_contents, part_text, sanitize_tool_call_id, tool_result_text_and_images,
 };
-use crate::antigravity::request::model::sanitize_tool_call_id;
-use crate::antigravity::request::schema::convert_tools;
+use super::schema::convert_tools;
 use crate::provider::adapter::ModelCompletionRequest;
 use rho_harness_core::model::{AssistantContent, ChatMessage, ToolResult, UserContent};
 use rho_harness_core::thinking::ThinkingLevel;
@@ -299,7 +298,7 @@ pub fn build_request_body(model: &str, thinking_level: Option<&str>, request: &M
     if let Some(gen_cfg) = build_generation_config(model, thinking_level, request) {
         body["generationConfig"] = gen_cfg;
     }
-    if let Some(tools) = convert_tools(request, false) {
+    if let Some(tools) = convert_tools(request) {
         body["tools"] = tools;
         body["toolConfig"] = json!({
             "functionCallingConfig": { "mode": "AUTO" },

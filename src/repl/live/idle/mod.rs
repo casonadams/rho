@@ -477,7 +477,7 @@ mod tests {
         rho_test_support::TestDir,
     ) {
         let temp = rho_test_support::TestDir::new();
-        let (session, engine) = crate::repl::built_session_and_engine(&temp, "antigravity", "gemini-2.5-pro").await;
+        let (session, engine) = crate::repl::built_session_and_engine(&temp, "gemini", "gemini-2.5-pro").await;
         let (backend, _, shared_width) = FakeTerminal::new(80);
         let controller = TerminalController::new(backend, InteractiveState::default()).unwrap();
         let batch = LiveBatch::new();
@@ -539,14 +539,14 @@ mod tests {
             .unwrap();
         assert_eq!(controller.width(), 100);
 
-        let ag_key = rho_engine::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-        ctx.engine.quota().record_success(&ag_key, "75%".to_string());
+        let gemini_key = rho_engine::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
+        ctx.engine.quota().record_success(&gemini_key, "75%".to_string());
         handle_tick(&mut controller, &mut batch, IdleTick::Quota, &mut ctx)
             .await
             .unwrap();
         assert_eq!(controller.state().footer().quota, Some("75%".to_string()));
 
-        ctx.engine.quota().record_success(&ag_key, "50%".to_string());
+        ctx.engine.quota().record_success(&gemini_key, "50%".to_string());
         handle_tick(&mut controller, &mut batch, IdleTick::Frame, &mut ctx)
             .await
             .unwrap();

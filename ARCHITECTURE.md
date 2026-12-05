@@ -47,11 +47,11 @@ Everything needed to run model turns and tools:
 
 - `engine/` — `AgentEngine` and the turn loop (below).
 - `provider/` — `ModelRouter`, the one path from a `provider/model` route to a
-  model handle for every provider (Claude, ChatGPT, Gemini/Antigravity, Ollama,
+  model handle for every provider (Claude, ChatGPT, Gemini, Ollama,
   OpenRouter, custom endpoints), plus live model-list discovery and the
   in-memory `ModelCatalog` the router shares with the engine and UI. Specs are
   parsed once into a `ModelRoute` (`rho-harness-core::provider`).
-- `claude/`, `antigravity/`, `chatgpt/`, `ollama/` — provider-specific wire
+- `claude/`, `chatgpt/`, `ollama/` — provider-specific wire
   formats, SSE streaming, quota parsing, and OAuth flows (`auth/`).
 - `tools/` — built-in tools (bash, read, edit, write, undo, fd, rg, lsp, web_fetch,
   web_search, subagent, worktree, memory, todo, wait) plus shared plumbing: output truncation, atomic writes,
@@ -100,7 +100,7 @@ input ──▶ controller state ──▶ layout ──▶ paint
 TurnRequest
    │ prepare.rs ─▶ context assembly (AGENTS.md, skills, transclusion)
    ▼
-provider stream (claude/antigravity/chatgpt/ollama)
+provider stream (claude/chatgpt/ollama)
    │ stream.rs ─▶ sink ─▶ UI
    ▼
 tool calls ── permission gate ──▶ execute ──▶ results appended
@@ -148,13 +148,12 @@ tool call ─▶ PermissionHook (rho-engine/src/permission/)
 
 - Engine-native provider & tool architecture:
   - Built-in tools implement the engine-native `EngineTool` trait, with argument parsing and execution decoupled from external frameworks.
-  - Providers (`claude`, `chatgpt`, `antigravity`, `openai`) implement the engine-native `ModelAdapter` trait directly, producing native stream events.
+  - Providers (`claude`, `chatgpt`, `openai`) implement the engine-native `ModelAdapter` trait directly, producing native stream events.
   - The repository has zero dependencies on external LLM framework crates, giving full control over streaming, turn execution, and cancellation.
 - Each provider speaks its own wire protocol; `provider/builders.rs` selects
   the right client (OAuth token refresh, header quirks, streaming dialects).
-  Model lists are fetched live per session into an in-memory catalog (only
-  Antigravity keeps a fallback list); quota parsers
-  are provider-specific (`antigravity/quota`, `chatgpt`, `ollama`).
+  Model lists are fetched live per session into an in-memory catalog; quota
+  parsers are provider-specific (`chatgpt`, `ollama`).
 - MCP servers spawn as child processes with JSON-RPC stdio transport
   (`mcp/process.rs`, `mcp/transport.rs`); tools register directly or defer
   behind `tool_search` (`mcp/manager.rs`, `mcp/search.rs`)

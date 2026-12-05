@@ -88,7 +88,6 @@
     <text font-family="ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="13">
       <!-- Line 1 -->
       <tspan x="0" y="554" fill="#717c96">~/src/github.com/casonadams/rho (main)</tspan>
-      <tspan x="848" y="554" text-anchor="end" fill="#717c96">45% 2h57m 59% 3d22h</tspan>
 
       <!-- Line 2 -->
       <tspan x="0" y="574">
@@ -96,7 +95,7 @@
         <tspan fill="#52e096">53%/1M </tspan>
         <tspan fill="#717c96">@55t/s</tspan>
       </tspan>
-      <tspan x="848" y="574" text-anchor="end" fill="#8da0bd">antigravity/gemini-3.8-flash/medium</tspan>
+      <tspan x="848" y="574" text-anchor="end" fill="#8da0bd">gemini/gemini-2.5-flash/medium</tspan>
     </text>
   
   </g>

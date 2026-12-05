@@ -50,13 +50,13 @@
 
     <!-- Options List -->
     <text font-family="ui-monospace, Menlo, Monaco, Consolas, monospace" font-size="13">
-      <tspan x="0" y="120"><tspan fill="#52e096">▸ </tspan><tspan fill="#f2f5fa" font-weight="bold">gemini-3.8-flash </tspan><tspan fill="#717c96">[antigravity] · default </tspan><tspan fill="#52e096" font-weight="bold">✓</tspan></tspan>
+      <tspan x="0" y="120"><tspan fill="#52e096">▸ </tspan><tspan fill="#f2f5fa" font-weight="bold">gemini-2.5-flash </tspan><tspan fill="#717c96">[gemini] · default </tspan><tspan fill="#52e096" font-weight="bold">✓</tspan></tspan>
       <tspan x="0" y="140" fill="#dce3f0">  ornith-1.5:35b    [local]</tspan>
       <tspan x="0" y="160" fill="#dce3f0">  qwen3.8:27b-mlx   [local]</tspan>
       <tspan x="0" y="180" fill="#dce3f0">  minimax-m3:cloud  [local]</tspan>
-      <tspan x="0" y="200" fill="#dce3f0">  claude-opus-4-6   [antigravity]</tspan>
-      <tspan x="0" y="220" fill="#dce3f0">  claude-sonnet-4-6 [antigravity]</tspan>
-      <tspan x="0" y="240" fill="#dce3f0">  gemini-3.7-flash  [antigravity]</tspan>
+      <tspan x="0" y="200" fill="#dce3f0">  claude-opus-4-6   [claude]</tspan>
+      <tspan x="0" y="220" fill="#dce3f0">  claude-sonnet-4-6 [claude]</tspan>
+      <tspan x="0" y="240" fill="#dce3f0">  gemini-2.5-pro    [gemini]</tspan>
       <tspan x="0" y="260" fill="#525d74">  (1/36)</tspan>
     </text>
 

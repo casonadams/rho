@@ -1,8 +1,6 @@
 //! Provider model-list endpoints and their response parsing.
 
-use super::DiscoveredModel;
-use super::antigravity::collapse_antigravity_catalog;
-use super::presets::{antigravity_preset_models, format_context_tokens};
+use super::{DiscoveredModel, format_context_tokens};
 use crate::claude::http::{ClaudeAuth, claude_headers};
 use crate::http::{CLIENT, get_json};
 use rho_harness_core::error::{AppError, Result};
@@ -182,13 +180,6 @@ pub(crate) async fn fetch_ollama(host: &str, key: Option<&str>, provider: &str) 
         }
     }
     Ok(models)
-}
-
-pub(crate) async fn fetch_antigravity(token: &str, project_id: &str) -> Vec<DiscoveredModel> {
-    match crate::antigravity::discover_models(token, project_id).await {
-        Some(ids) => collapse_antigravity_catalog(ids),
-        None => antigravity_preset_models(),
-    }
 }
 
 #[cfg(test)]

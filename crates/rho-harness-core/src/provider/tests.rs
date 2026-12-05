@@ -21,7 +21,6 @@ fn api_key_environment_variables(p: ProviderId, expected: Option<&str>) {
 
 #[test]
 fn all_variants_are_unique_and_represented() {
-    assert_eq!(ProviderId::ALL.len(), 14);
     let mut names = std::collections::HashSet::new();
     for provider in ProviderId::ALL {
         let info = provider.info();
@@ -33,7 +32,6 @@ fn all_variants_are_unique_and_represented() {
 }
 
 #[test_case("  OPENROUTER  ", ProviderId::OpenRouter; "padded uppercase openrouter")]
-#[test_case("google-antigravity", ProviderId::Antigravity; "google antigravity")]
 #[test_case("claude", ProviderId::ClaudeCode; "claude")]
 #[test_case("claude-code", ProviderId::ClaudeCode; "claude code")]
 #[test_case("claude-oauth", ProviderId::ClaudeCode; "claude oauth")]

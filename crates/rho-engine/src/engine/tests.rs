@@ -279,40 +279,23 @@ async fn builder_attaches_dynamic_tools() {
 }
 
 #[tokio::test]
-async fn refresh_quota_non_antigravity_is_noop() {
-    let _env = with_dummy_provider_key();
-    let (config, dir) = test_config("quota_noop");
-    let auth_store = AuthStore::load(&config.auth_file).unwrap_or_default();
-    let engine = builder::AgentEngineBuilder::new(config.clone(), auth_store.clone())
-        .base_dir(dir.to_path_buf())
-        .lsp(None)
-        .build()
-        .await
-        .unwrap();
-
-    assert_eq!(engine.quota_display(), None);
-    engine.refresh_quota().await;
-    assert_eq!(engine.quota_display(), None);
-}
-
-#[tokio::test]
 async fn build_engine_offline_with_expired_oauth_token_succeeds_without_blocking() {
     let (config, dir) = test_config("offline_expired_oauth");
     let config = Config {
-        provider: "antigravity".to_string(),
-        model: "gemini-2.5-flash".to_string(),
+        provider: "claude".to_string(),
+        model: "claude-sonnet-4-6".to_string(),
         ..config
     };
 
     let mut auth_store = AuthStore::load(&config.auth_file).unwrap_or_default();
     auth_store
         .set_credential(
-            "antigravity",
+            "claude",
             rho_harness_core::auth::StoredCredential::OAuth {
                 access_token: "expired-token".into(),
                 refresh_token: Some("dummy-refresh-token".into()),
                 expires_at_ms: Some(1000),
-                account_id: Some("test-project".into()),
+                account_id: None,
                 account_email: None,
             },
         )
@@ -390,21 +373,22 @@ fn mock_quota_engine(dir: &std::path::Path, provider: &str, model: &str) -> crat
 #[tokio::test]
 async fn quota_display_omitted_for_unsupported_provider() {
     let (_, dir) = test_config("quota_unsupported");
-    let mut engine = mock_quota_engine(&dir, "antigravity", "gemini-2.5-pro");
-    let ag_key = crate::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-    engine.quota.record_success(&ag_key, "85% (3h22m)".to_string());
+    let mut engine = mock_quota_engine(&dir, "gemini", "gemini-2.5-pro");
+    let gemini_key = crate::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
+    engine.quota.record_success(&gemini_key, "85% (3h22m)".to_string());
     assert_eq!(engine.quota_display(), Some("85% (3h22m)".to_string()));
 
     engine.config.provider = "local".to_string();
+    engine.refresh_quota().await;
     assert_eq!(engine.quota_display(), None);
 }
 
 #[tokio::test]
 async fn quota_display_isolated_across_providers_and_models() {
     let (_, dir) = test_config("quota_isolation");
-    let mut engine = mock_quota_engine(&dir, "antigravity", "gemini-2.5-pro");
-    let ag_key = crate::engine::tracking::QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-    engine.quota.record_success(&ag_key, "85% (3h22m)".to_string());
+    let mut engine = mock_quota_engine(&dir, "gemini", "gemini-2.5-pro");
+    let gemini_key = crate::engine::tracking::QuotaKey::new("gemini", Some("gemini-2.5-pro"));
+    engine.quota.record_success(&gemini_key, "85% (3h22m)".to_string());
 
     engine.config.provider = "ollama-cloud".to_string();
     assert_eq!(engine.quota_display(), None);
@@ -412,9 +396,9 @@ async fn quota_display_isolated_across_providers_and_models() {
     engine.quota.record_success(&ollama_key, "20% used".to_string());
     assert_eq!(engine.quota_display(), Some("20% used".to_string()));
 
-    engine.config.provider = "google-antigravity".to_string();
+    engine.config.provider = "gemini".to_string();
     assert_eq!(engine.quota_display(), Some("85% (3h22m)".to_string()));
-    engine.config.model = "claude-sonnet-4-6".to_string();
+    engine.config.model = "gemini-2.5-flash".to_string();
     assert_eq!(engine.quota_display(), None);
 
     engine.config.provider = "chatgpt".to_string();

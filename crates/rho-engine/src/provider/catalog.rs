@@ -4,7 +4,7 @@ use super::discovery::{DiscoveredModel, discover_models};
 use crate::auth::AuthStore;
 use crate::locking::{read, write};
 use rho_harness_core::config::Config;
-use rho_harness_core::provider::{Connection, ModelRoute};
+use rho_harness_core::provider::{Connection, ModelRoute, ProviderId};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, RwLock};
 use tokio::sync::watch;
@@ -144,6 +144,7 @@ pub fn reachable_providers(config: &Config, auth: &AuthStore) -> Vec<String> {
         .iter()
         .chain(config.providers.keys())
         .map(|name| catalog_key(name))
+        .filter(|name| name.parse::<ProviderId>().is_ok() || config.providers.contains_key(name))
     {
         if !providers.contains(&provider) {
             providers.push(provider);
@@ -259,6 +260,22 @@ mod tests {
         assert_eq!(providers.first().map(String::as_str), Some("local"));
         assert_eq!(providers.iter().filter(|p| *p == "acme").count(), 1);
         assert_eq!(providers.iter().filter(|p| *p == "claude").count(), 1);
+    }
+
+    #[test]
+    fn credentials_without_a_provider_do_not_make_it_reachable() {
+        let (_dir, mut auth) = crate::test_support::temp_auth_store();
+        auth.set_credential(
+            "retired:me@work.com",
+            crate::test_support::oauth_login("tok", None, Some("me@work.com")),
+        )
+        .unwrap();
+
+        assert!(
+            !reachable_providers(&Config::default(), &auth)
+                .iter()
+                .any(|name| name == "retired")
+        );
     }
 
     #[test]

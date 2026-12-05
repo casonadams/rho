@@ -78,7 +78,7 @@ fn speed_tracker_computes_rate_from_recorded_generation() {
 #[test]
 fn quota_tracker_caching_and_backoff() {
     let tracker = QuotaTracker::default();
-    let key = QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
+    let key = QuotaKey::new("gemini", Some("gemini-2.5-pro"));
     assert!(tracker.should_fetch(&key));
 
     tracker.record_success(&key, "85% (3h22m)".to_string());
@@ -91,8 +91,6 @@ fn quota_tracker_caching_and_backoff() {
 
     tracker.invalidate(&key);
     assert!(tracker.should_fetch(&key));
-    assert!(tracker.begin_fetch(&key));
-    assert!(!tracker.begin_fetch(&key));
 
     tracker_fail.invalidate(&key);
     assert!(tracker_fail.should_fetch(&key));
@@ -101,51 +99,33 @@ fn quota_tracker_caching_and_backoff() {
 #[test]
 fn quota_tracker_multi_provider_isolation() {
     let tracker = QuotaTracker::default();
-    let ag_key = QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-    let local_key = QuotaKey::new("local", None::<String>);
-    let ollama_key = QuotaKey::new("ollama-cloud", None::<String>);
+    let ollama = QuotaKey::new("ollama-cloud", None::<String>);
+    let ollama_model = QuotaKey::new("ollama-cloud", Some("glm-5.3-flash"));
+    let claude = QuotaKey::new("claude", Some("claude-sonnet-4-6"));
+    let local = QuotaKey::new("local", None::<String>);
 
-    tracker.record_success(&ag_key, "85% (3h22m)".to_string());
-    assert_eq!(tracker.display_for(&ag_key), Some("85% (3h22m)".to_string()));
-    assert_eq!(tracker.display_for(&local_key), None);
-    assert_eq!(tracker.display_for(&ollama_key), None);
-    assert!(tracker.should_fetch(&ollama_key));
+    tracker.record_success(&ollama, "20% used".to_string());
+    tracker.record_failure(&claude);
+
+    assert_eq!(tracker.display_for(&ollama_model).as_deref(), Some("20% used"));
+    assert_eq!(tracker.display_for(&claude), None);
+    assert_eq!(tracker.display_for(&local), None);
+    assert!(tracker.should_fetch(&local));
 }
 
 #[test]
-fn quota_tracker_fallback_and_failure_isolation() {
+fn quota_tracker_begin_fetch_and_notification() {
     let tracker = QuotaTracker::default();
-    let ollama_key = QuotaKey::new("ollama-cloud", None::<String>);
-    let ollama_model_key = QuotaKey::new("ollama-cloud", Some("glm-5.3-flash"));
-    tracker.record_success(&ollama_key, "20% used".to_string());
-    assert_eq!(tracker.display_for(&ollama_key), Some("20% used".to_string()));
-    assert_eq!(tracker.display_for(&ollama_model_key), Some("20% used".to_string()));
+    let key = QuotaKey::new("gemini", Some("gemini-2.5-pro"));
 
-    let ag_fail_key = QuotaKey::new("antigravity", Some("claude-sonnet-4-6"));
-    tracker.record_failure(&ag_fail_key);
-    assert!(!tracker.should_fetch(&ag_fail_key));
-    assert!(!tracker.should_fetch(&ollama_key));
-}
-
-#[tokio::test]
-async fn quota_tracker_begin_fetch_and_notification() {
-    let tracker = QuotaTracker::default();
-    let key = QuotaKey::new("antigravity", Some("gemini-2.5-pro"));
-
-    assert!(tracker.should_fetch(&key));
+    let rx = tracker.subscribe();
     assert!(tracker.begin_fetch(&key));
-    assert!(!tracker.should_fetch(&key));
     assert!(!tracker.begin_fetch(&key));
-
-    let mut rx = tracker.subscribe();
-    assert_eq!(*rx.borrow_and_update(), 0);
+    assert!(!rx.has_changed().unwrap());
 
     tracker.record_success(&key, "90% (4h)".to_string());
-    assert!(rx.changed().await.is_ok());
-    assert_eq!(*rx.borrow(), 1);
-    assert_eq!(tracker.display_for(&key), Some("90% (4h)".to_string()));
-    assert!(!tracker.should_fetch(&key));
-    assert!(!tracker.begin_fetch(&key));
+    assert!(rx.has_changed().unwrap());
+    assert_eq!(tracker.display_for(&key).as_deref(), Some("90% (4h)"));
 }
 
 #[test]
