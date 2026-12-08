@@ -1,6 +1,6 @@
-//! Local Ollama server: host resolution and context-window queries.
+//! Local inference server host resolution and context-window queries.
 
-use crate::http::{CLIENT, get_json};
+use crate::http::{CLIENT, decode_json, get_json, send_for_json};
 use rho_harness_core::error::Result;
 use serde_json::Value;
 use std::time::Duration;
@@ -58,7 +58,28 @@ pub(crate) async fn show_context_length(host: &str, model: &str, key: Option<&st
 /// Context window the server allocated for `model`; `Ok(None)` while the model is not loaded.
 pub(crate) async fn loaded_context_length(host: &str, model: &str) -> Result<Option<usize>> {
     let request = CLIENT.get(format!("{host}/api/ps")).timeout(QUERY_TIMEOUT);
-    Ok(parse_ps_context(&get_json(request, "Ollama /api/ps").await?, model))
+    let response = send_for_json(request, "Ollama /api/ps").await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return llama_cpp_context_length(host, model).await;
+    }
+    Ok(parse_ps_context(&decode_json(response, "Ollama /api/ps").await?, model))
+}
+
+async fn llama_cpp_context_length(host: &str, model: &str) -> Result<Option<usize>> {
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("model", model)
+        .append_pair("autoload", "false")
+        .finish();
+    let request = CLIENT.get(format!("{host}/props?{query}")).timeout(QUERY_TIMEOUT);
+    let body = get_json(request, "llama.cpp /props").await?;
+    if body.get("model_alias").and_then(Value::as_str) != Some(model) {
+        return Ok(None);
+    }
+    Ok(body
+        .pointer("/default_generation_settings/n_ctx")
+        .and_then(Value::as_u64)
+        .and_then(|tokens| usize::try_from(tokens).ok())
+        .filter(|&tokens| tokens > 0))
 }
 
 fn parse_show_context(body: &Value) -> Option<usize> {
@@ -164,6 +185,18 @@ mod tests {
         assert_eq!(parse_ps_context(&body, "qwen2.5-coder:7b"), Some(4096));
         assert_eq!(parse_ps_context(&body, "qwen2.5-coder"), None);
         assert_eq!(parse_ps_context(&json!({ "models": [] }), "inkling-2-mini"), None);
+    }
+
+    #[test_case("different-model", 262_144; "different model")]
+    #[test_case("llama", 0; "zero window")]
+    #[tokio::test]
+    async fn llama_cpp_props_does_not_report_an_unusable_window(alias: &str, tokens: usize) {
+        let props = json!({
+            "model_alias": alias,
+            "default_generation_settings": { "n_ctx": tokens }
+        });
+        let host = serve_http(vec![("404 Not Found", "{}".to_string()), ("200 OK", props.to_string())]).await;
+        assert_eq!(loaded_context_length(&host, "llama").await.unwrap(), None);
     }
 
     #[tokio::test]

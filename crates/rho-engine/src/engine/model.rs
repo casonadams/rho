@@ -74,7 +74,7 @@ impl AgentEngine {
         policy.compaction_at(policy.window(&self.config.route()).0)
     }
 
-    /// Why rho could not read the local Ollama server's allocated window after the last turn.
+    /// Why rho could not read the local server's allocated window after the last turn.
     pub fn context_probe_error(&self) -> Option<String> {
         self.context.probe_error()
     }
@@ -123,7 +123,7 @@ mod tests {
     use super::*;
     use crate::engine::eval::mock::{MockEngineConfig, mock_engine};
     use crate::provider::adapter::{FinishReason, MockAdapter, ModelStreamEvent};
-    use crate::test_support::{TestDir, catalog_with, serve_http};
+    use crate::test_support::{TestDir, catalog_with, serve_http, serve_http_recording};
     use std::sync::Arc;
 
     const MODEL: &str = "inkling-2-mini:latest";
@@ -261,6 +261,30 @@ mod tests {
         probe(host, &catalog, &context).run().await;
         assert_eq!(context.probe_error(), None);
         assert_eq!(window(&catalog), Some(262_144));
+    }
+
+    #[tokio::test]
+    async fn probe_reads_llama_cpp_props_when_ollama_endpoint_is_missing() {
+        let (catalog, context) = (catalog_with_trained_window(), ContextTracker::new());
+        let (host, requests) = serve_http_recording(vec![
+            ("404 Not Found", "{}".to_string()),
+            (
+                "200 OK",
+                serde_json::json!({
+                    "model_alias": MODEL,
+                    "default_generation_settings": { "n_ctx": 262_144 }
+                })
+                .to_string(),
+            ),
+        ])
+        .await;
+
+        probe(host, &catalog, &context).run().await;
+
+        assert_eq!(window(&catalog), Some(262_144));
+        assert_eq!(context.probe_error(), None);
+        let requests = requests.lock().unwrap();
+        assert!(requests[1].starts_with("get /props?model=inkling-2-mini%3alatest&autoload=false "));
     }
 
     #[tokio::test]

@@ -287,10 +287,11 @@ Selecting `/thinking auto` (or setting `thinking_level = "auto"` in `config.toml
   live model list (fetched each session, never cached on disk). For local
   Ollama, that is the window the server actually allocated (read from `/api/ps`
   after each turn), falling back to the model's `num_ctx` or trained maximum
-  until the model has been loaded. Providers that list no window (the OpenAI
-  API, most custom endpoints) use a built-in estimate. `/session` shows which
-  source applies (`from provider`, `configured`, or `estimated`). If the Ollama
-  check cannot reach the server, `/session` shows
+  until the model has been loaded. For local llama.cpp, rho reads the
+  allocated window from `/v1/models` and checks `/props` after a turn.
+  Providers that list no window (the OpenAI API, most custom endpoints) use
+  a built-in estimate. `/session` shows which source applies (`from provider`,
+  `configured`, or `estimated`). If a local context check fails, `/session` shows
   `Context Window Check: failed: <reason>` until the next check succeeds.
 
 ---

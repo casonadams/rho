@@ -70,11 +70,24 @@ pub(crate) async fn get_json(
     request: reqwest::RequestBuilder,
     label: &str,
 ) -> Result<serde_json::Value, rho_harness_core::error::AppError> {
-    let failed = |detail: String| rho_harness_core::error::AppError::Network(format!("{label} {detail}"));
-    let response = request
+    decode_json(send_for_json(request, label).await?, label).await
+}
+
+pub(crate) async fn send_for_json(
+    request: reqwest::RequestBuilder,
+    label: &str,
+) -> Result<reqwest::Response, rho_harness_core::error::AppError> {
+    request
         .send()
         .await
-        .map_err(|e| failed(format!("request failed: {e}")))?;
+        .map_err(|e| rho_harness_core::error::AppError::Network(format!("{label} request failed: {e}")))
+}
+
+pub(crate) async fn decode_json(
+    response: reqwest::Response,
+    label: &str,
+) -> Result<serde_json::Value, rho_harness_core::error::AppError> {
+    let failed = |detail: String| rho_harness_core::error::AppError::Network(format!("{label} {detail}"));
     let status = response.status();
     if !status.is_success() {
         let body = response

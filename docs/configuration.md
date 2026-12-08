@@ -71,8 +71,12 @@ up without updating rho. Nothing is written to disk.
   (Anthropic and Claude login: `max_input_tokens`; ChatGPT login:
   `context_window`; Gemini: `inputTokenLimit`; OpenRouter, Groq, DeepSeek,
   Mistral, xAI, Cohere: their documented fields; local Ollama: `/api/show` and
-  `/api/ps`; Ollama Cloud: `/api/show` on ollama.com with your key).
+  `/api/ps`; local llama.cpp: `/v1/models` and `/props`; Ollama Cloud:
+  `/api/show` on ollama.com with your key).
 - Offline, you can still switch with `/model <provider>/<model>`.
+
+For llama.cpp, point `OLLAMA_HOST` at the server root without `/v1`, or use
+the default `http://127.0.0.1:11434`. Models appear under `local`.
 
 rho also has no built-in default model. Until you pick one with `/model`
 (`Ctrl+S` in the selector saves it as the default), no model is selected and

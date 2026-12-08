@@ -26,6 +26,7 @@ fn context_of(entry: &Value) -> Option<usize> {
         .iter()
         .find_map(|field| entry.get(field)?.as_u64())
         .or_else(|| entry.pointer("/top_provider/context_length")?.as_u64())
+        .or_else(|| entry.pointer("/meta/n_ctx")?.as_u64().filter(|&tokens| tokens > 0))
         .and_then(|tokens| usize::try_from(tokens).ok())
 }
 
@@ -51,8 +52,12 @@ fn entries<'a>(body: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
 
 /// OpenAI-style `data[].id` lists (also Anthropic's) and Cohere-style `models[].name` lists.
 pub(crate) fn parse_model_list(body: &Value) -> Vec<DiscoveredModel> {
-    entries(body, "data")
-        .chain(entries(body, "models"))
+    let key = if body.get("data").is_some_and(Value::is_array) {
+        "data"
+    } else {
+        "models"
+    };
+    entries(body, key)
         .filter_map(|entry| Some(listed_model(entry, str_field(entry, &["id", "name"])?)))
         .collect()
 }
@@ -322,6 +327,32 @@ mod tests {
         );
         let empty = fetch_codex(&base, "tok", None).await.unwrap_err().to_string();
         assert!(empty.contains("model list is empty"), "{empty}");
+    }
+
+    #[tokio::test]
+    async fn local_llama_cpp_list_reports_the_allocated_context_once() {
+        let model = "qwen4-35b-a3b-q4-k-m";
+        let host = serve_http(vec![
+            (
+                "200 OK",
+                json!({
+                    "data": [{
+                        "id": model,
+                        "owned_by": "llamacpp",
+                        "meta": { "n_ctx": 262_144, "n_ctx_train": 1_048_576 }
+                    }],
+                    "models": [{ "name": model, "model": model }]
+                })
+                .to_string(),
+            ),
+            ("404 Not Found", "{}".to_string()),
+        ])
+        .await;
+
+        let models = fetch_ollama(&host, None, "local").await.unwrap();
+
+        assert_eq!(summary(&models), vec![(model, model, Some(262_144))]);
+        assert_eq!(models[0].description, "256k ctx");
     }
 
     #[tokio::test]
