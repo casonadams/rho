@@ -536,6 +536,46 @@ async fn switch_model_updates_model_and_preserves_tools() {
     assert_eq!(engine.context_limit(), 200_000);
 }
 
+#[tokio::test]
+async fn switching_providers_changes_the_context_limit() {
+    let (config, dir) = test_config("switch_provider_context");
+    let config = Config {
+        model: "deepseek/deepseek-v4.1-flash".into(),
+        provider: "openscale".into(),
+        provider_context_limits: Arc::new([("openscale".into(), 1_000_000)].into_iter().collect()),
+        providers: [(
+            "openscale".into(),
+            rho_harness_core::config::ProviderConfig {
+                base_url: "https://example.com/v1".into(),
+                ..Default::default()
+            },
+        )]
+        .into_iter()
+        .collect(),
+        ..config
+    };
+    let mut auth = AuthStore::load(&config.auth_file).unwrap();
+    auth.set_key("openscale", "test-key-not-real").unwrap();
+    auth.set_key("anthropic", "test-key-not-real").unwrap();
+    let mut engine = builder::AgentEngineBuilder::new(config, auth)
+        .base_dir(dir.to_path_buf())
+        .build()
+        .await
+        .unwrap();
+
+    assert_eq!(engine.context_limit(), 1_000_000);
+    engine
+        .switch_model("claude-3-5-haiku-20241022", "anthropic")
+        .await
+        .unwrap();
+    assert_eq!(engine.context_limit(), 200_000);
+    engine
+        .switch_model("deepseek/another-model", "openscale")
+        .await
+        .unwrap();
+    assert_eq!(engine.context_limit(), 1_000_000);
+}
+
 #[tokio::test(start_paused = true)]
 async fn rate_limited_model_request_retries_and_succeeds() {
     use crate::engine::eval::mock::{MockEngineConfig, mock_engine};

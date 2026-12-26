@@ -4,6 +4,7 @@ use crate::provider::ModelCatalog;
 use rho_harness_core::model::ChatMessage;
 use rho_harness_core::provider::ModelRoute;
 use rho_harness_core::tokens::{ContextTokenStats, MessageTokenCache};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,7 @@ impl ContextBudget {
 pub struct ContextPolicy {
     catalog: ModelCatalog,
     configured_limit: Option<usize>,
+    provider_limits: Option<Arc<BTreeMap<String, usize>>>,
     reserve_tokens: usize,
     keep_recent_tokens: usize,
 }
@@ -120,9 +122,15 @@ impl ContextPolicy {
         Self {
             catalog,
             configured_limit,
+            provider_limits: None,
             reserve_tokens,
             keep_recent_tokens: rho_harness_core::tokens::DEFAULT_KEEP_RECENT_TOKENS,
         }
+    }
+
+    pub(crate) fn with_provider_limits(mut self, limits: &Arc<BTreeMap<String, usize>>) -> Self {
+        self.provider_limits = Some(Arc::clone(limits));
+        self
     }
 
     #[must_use]
@@ -136,9 +144,14 @@ impl ContextPolicy {
         self.keep_recent_tokens
     }
 
-    /// The configured limit, else the provider's window for `route`, else an estimate from its name.
+    pub(crate) fn configured_window(&self, route: &ModelRoute) -> Option<usize> {
+        self.configured_limit
+            .or_else(|| self.provider_limits.as_ref()?.get(route.provider()).copied())
+    }
+
+    /// The global override, per-provider override, listed window, or estimated window, in that order.
     pub fn window(&self, route: &ModelRoute) -> (usize, ContextLimitSource) {
-        if let Some(limit) = self.configured_limit {
+        if let Some(limit) = self.configured_window(route) {
             return (limit, ContextLimitSource::Configured);
         }
         match self.catalog.context_tokens(route.provider(), &route.model) {
@@ -235,6 +248,19 @@ mod tests {
     ) {
         let policy = ContextPolicy::new(catalog, configured, 0);
         assert_eq!(policy.window(&ModelRoute::new("local", "m")), expected);
+    }
+
+    #[test_case(None, 1_000_000; "provider override beats catalog")]
+    #[test_case(Some(250_000), 250_000; "global override beats provider override")]
+    fn provider_context_limit_controls_the_window_and_compaction(global: Option<usize>, expected: usize) {
+        let catalog = catalog_with("chatgpt", "m", 262_144);
+        let limits = [("chatgpt".into(), 1_000_000)].into_iter().collect();
+        let policy = ContextPolicy::new(catalog, global, 4_000).with_provider_limits(&std::sync::Arc::new(limits));
+        let route = ModelRoute::new("chatgpt:user@example.com", "m");
+        assert_eq!(policy.window(&route), (expected, ContextLimitSource::Configured));
+        let budget = policy.budget(&route);
+        assert!(!budget.compaction_due((expected - 4_000) as u64));
+        assert!(budget.compaction_due((expected - 3_999) as u64));
     }
 
     #[test]

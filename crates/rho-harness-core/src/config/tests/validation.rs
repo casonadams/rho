@@ -83,6 +83,16 @@ fn rejects_zero_in_every_limit_that_rho_config_rejects(name: &str, zero: fn(&mut
     assert!(error.contains(name), "{error}");
 }
 
+#[test_case("openscale", 0, "provider_context_limits.openscale must be greater than zero"; "zero limit")]
+#[test_case("chatgpt:account", 32_000, "invalid provider name"; "account is not a provider")]
+fn rejects_invalid_provider_context_limits(provider: &str, limit: usize, expected: &str) {
+    let config = Config {
+        provider_context_limits: std::sync::Arc::new([(provider.into(), limit)].into_iter().collect()),
+        ..Config::default()
+    };
+    assert!(config.validate().unwrap_err().to_string().contains(expected));
+}
+
 #[test]
 fn default_and_unthrottled_search_configs_validate() {
     Config::default().validate().unwrap();

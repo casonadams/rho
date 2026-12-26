@@ -54,6 +54,22 @@ fn validate_providers(config: &super::Config) -> Result<()> {
     Ok(())
 }
 
+fn validate_provider_context_limits(config: &super::Config) -> Result<()> {
+    for (provider, &limit) in config.provider_context_limits.iter() {
+        if !is_valid_provider_name(provider) {
+            return Err(AppError::Config(format!(
+                "invalid provider name '{provider}' in [provider_context_limits]"
+            )));
+        }
+        if limit == 0 {
+            return Err(AppError::Config(format!(
+                "provider_context_limits.{provider} must be greater than zero"
+            )));
+        }
+    }
+    Ok(())
+}
+
 pub const SUPPORTED_SEARCH_ENGINES: &str = "brave, duckduckgo, yahoo, exa";
 
 pub(crate) fn parse_search_engine(name: &str) -> Result<SearchEngine> {
@@ -72,6 +88,7 @@ impl super::Config {
     pub(super) fn validate(&self) -> Result<()> {
         validate_limits(self)?;
         validate_providers(self)?;
+        validate_provider_context_limits(self)?;
         validate_search_engines(&self.tools.web.search)
     }
 }

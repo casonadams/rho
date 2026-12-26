@@ -65,6 +65,7 @@ impl AgentEngine {
             self.config.context_limit,
             self.config.reserve_tokens,
         )
+        .with_provider_limits(&self.config.provider_context_limits)
         .with_keep_recent_tokens(self.config.keep_recent_tokens)
     }
 
@@ -83,7 +84,9 @@ impl AgentEngine {
     /// right after a turn; the OpenAI-compatible API cannot request a window size.
     pub(crate) fn spawn_local_context_probe(&self) {
         let route = self.config.route();
-        if self.model.is_none() || route.provider() != ProviderId::Local.as_str() || self.config.context_limit.is_some()
+        if self.model.is_none()
+            || route.provider() != ProviderId::Local.as_str()
+            || self.context_policy().configured_window(&route).is_some()
         {
             return;
         }

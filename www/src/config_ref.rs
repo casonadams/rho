@@ -115,6 +115,12 @@ pub const GROUPS: &[Group] = &[
                 "Override the context window size in tokens, for every model rho runs.",
             ),
             s(
+                "provider_context_limits",
+                Some("model window"),
+                None,
+                "TOML table of token limits by provider. Project entries override global entries for the same provider; context_limit still wins.",
+            ),
+            s(
                 "reserve_tokens",
                 Some("16384"),
                 Some("AI_RESERVE_TOKENS"),

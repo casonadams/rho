@@ -4,6 +4,7 @@ use crate::provider::ModelRoute;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 pub const DEFAULT_MAX_TURNS: usize = 1000;
 
@@ -120,6 +121,8 @@ pub struct Config {
     pub max_output_tokens: Option<u64>,
     pub max_turns: usize,
     pub context_limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provider_context_limits: Arc<BTreeMap<String, usize>>,
     pub context_window_messages: usize,
     pub compaction_max_bytes: usize,
     pub reserve_tokens: usize,
@@ -182,6 +185,7 @@ macro_rules! default_config_literal {
             max_output_tokens: None,
             max_turns: DEFAULT_MAX_TURNS,
             context_limit: None,
+            provider_context_limits: Arc::default(),
             context_window_messages: crate::session::DEFAULT_CONTEXT_WINDOW_MESSAGES,
             compaction_max_bytes: crate::session::DEFAULT_COMPACTION_MAX_BYTES,
             reserve_tokens: crate::tokens::DEFAULT_RESERVE_TOKENS,

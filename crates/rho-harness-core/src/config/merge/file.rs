@@ -1,5 +1,7 @@
 use super::super::Config;
 use super::super::types::{FileConfig, WebFetchConfigFile, WebSearchConfigFile};
+use crate::provider::canonical_provider;
+use std::sync::Arc;
 
 macro_rules! merge_copied_fields {
     ($config:expr, $file:expr, $($field:ident),+ $(,)?) => {
@@ -89,6 +91,13 @@ fn merge_context_settings(config: &mut Config, file: &FileConfig) {
         compaction_max_bytes,
         context_injection_max_tokens
     );
+    if !file.provider_context_limits.is_empty() {
+        Arc::make_mut(&mut config.provider_context_limits).extend(
+            file.provider_context_limits
+                .iter()
+                .map(|(provider, &limit)| (canonical_provider(provider), limit)),
+        );
+    }
 }
 
 fn merge_reserve_settings(config: &mut Config, file: &FileConfig) {

@@ -83,6 +83,8 @@ pub(crate) struct FileConfig {
     pub max_output_tokens: Option<u64>,
     pub max_turns: Option<usize>,
     pub context_limit: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub provider_context_limits: BTreeMap<String, usize>,
     pub context_window_messages: Option<usize>,
     pub compaction_max_bytes: Option<usize>,
     pub reserve_tokens: Option<usize>,

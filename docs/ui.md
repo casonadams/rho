@@ -314,7 +314,8 @@ Selecting `/thinking auto` (or setting `thinking_level = "auto"` in `config.toml
   prompt prefix never changes, and it is saved with that tool result.
   Subagents receive their own notices against their model's window.
 - **Context window source.** `context_limit` (or `AI_CONTEXT_LIMIT`) always
-  wins, for subagents' models too. Otherwise rho uses the window the provider lists for the model in its
+  wins. Next, rho checks `[provider_context_limits]` for the model's provider,
+  including for subagents. Otherwise rho uses the window the provider lists for the model in its
   live model list (fetched each session, never cached on disk). For local
   Ollama, that is the window the server actually allocated (read from `/api/ps`
   after each turn), falling back to the model's `num_ctx` or trained maximum

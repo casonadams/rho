@@ -390,6 +390,19 @@ fn test_env_override_model_resolution() {
 }
 
 #[test]
+fn provider_context_limits_merge_by_canonical_provider() {
+    let user = toml::from_str("[provider_context_limits]\nopenscale = 1_000_000\nlocal = 64_000").unwrap();
+    let project = toml::from_str("[provider_context_limits]\nollama = 32_000").unwrap();
+    let mut config = Config::default();
+    merge::merge_file(&mut config, user);
+    merge::merge_project_file(&mut config, &project);
+
+    assert_eq!(config.provider_context_limits.get("openscale"), Some(&1_000_000));
+    assert_eq!(config.provider_context_limits.get("local"), Some(&32_000));
+    assert!(!config.provider_context_limits.contains_key("ollama"));
+}
+
+#[test]
 fn project_config_cannot_set_security_keys() {
     let project: FileConfig = toml::from_str(
         r#"

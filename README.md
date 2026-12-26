@@ -165,6 +165,7 @@ Comprehensive guides are organized in [`docs/`](docs/):
   - Live model lists and context windows fetched from each provider every
     session, so new models need no rho update.
   - Custom OpenAI-compatible endpoints with private network protection.
+  - [Per-provider context windows](docs/configuration.md#per-provider-context-windows) for providers that don't report the right limit.
   - Hierarchical instruction loading (`AGENTS.md`, `CLAUDE.md`, `.cursorrules`).
   - Declarative parameter-guided skills (`SKILL.md`).
   - Extensible `[models.<role>]` configuration (`default`, built-in roles `smol`, `slow`, `guard`, `judge`, `widget`, `review`, `plan`, `task`, `vision`, and custom roles) with `@<role>` selector syntax.

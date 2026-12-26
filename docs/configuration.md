@@ -118,6 +118,23 @@ Or switch in the REPL with `/model custom_endpoint/my-model-id`.
 
 ---
 
+## Per-provider context windows
+
+Set a positive token limit for all models and accounts on a built-in or custom
+provider. In `config.toml`:
+
+```toml
+[provider_context_limits]
+openscale = 1_000_000
+```
+
+Project entries in `.rho/config.toml` replace global entries for the same
+provider. `AI_CONTEXT_LIMIT` and the top-level `context_limit` still override
+every provider. Without an override, rho uses the model window reported by the
+provider or estimates it. Subagents use the limit for their own provider.
+
+---
+
 ## Configuration Hierarchy
 
 `rho` loads configuration by merging settings in order of precedence (highest to

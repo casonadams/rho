@@ -60,7 +60,7 @@ const FEATURES: [Feature; 6] = [
     },
     Feature {
         title: "Any provider",
-        body: "Claude, ChatGPT, Gemini, OpenRouter, Ollama and OpenAI-compatible endpoints, several accounts each.",
+        body: "Claude, ChatGPT, Gemini, OpenRouter, Ollama and OpenAI-compatible endpoints, with multiple accounts and per-provider context limits.",
         doc: Doc::Configuration,
     },
     Feature {
