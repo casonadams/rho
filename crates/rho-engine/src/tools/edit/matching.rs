@@ -39,13 +39,17 @@ pub(crate) fn match_edit<'a>(
     line_ending: &str,
 ) -> Result<Vec<Range<usize>>, EditMiss<'a>> {
     let rejected = |message: &str| Err(EditMiss::Rejected(message.to_string()));
-    match (&edit.start_text, &edit.end_text) {
+    let start = edit.start_text.as_deref().filter(|text| !text.is_empty());
+    let end = edit.end_text.as_deref().filter(|text| !text.is_empty());
+    match (start, end) {
         (None, None) => locate_old_text(content, edit, line_ending),
         (Some(start), Some(end)) if edit.old_text.is_empty() && edit.replace_all != Some(true) => {
             locate_region(content, start, end, line_ending).map(|range| vec![range])
         }
-        (Some(_), Some(_)) => rejected("startText/endText cannot be combined with oldText or replaceAll"),
-        _ => rejected("startText and endText must be given together"),
+        (Some(_), Some(_)) => rejected(
+            "Choose one edit form: {oldText, newText, optional replaceAll} or {startText, endText, newText}; they cannot be combined",
+        ),
+        _ => rejected("startText and endText must be given together and be nonempty; omit both when using oldText"),
     }
 }
 
@@ -87,11 +91,6 @@ fn locate_region<'a>(
 ) -> Result<Range<usize>, EditMiss<'a>> {
     let start_norm = normalize_line_endings(start, line_ending);
     let end_norm = normalize_line_endings(end, line_ending);
-    if start_norm.is_empty() || end_norm.is_empty() {
-        return Err(EditMiss::Rejected(
-            "startText and endText must not be empty".to_string(),
-        ));
-    }
     let mut starts = content.match_indices(start_norm.as_ref()).map(|(at, _)| at);
     let begin = match (starts.next(), starts.next()) {
         (None, _) => {
@@ -170,6 +169,7 @@ mod tests {
     #[test_case(edit("foo", Some("{"), Some("}"), false), "cannot be combined"; "old text with region")]
     #[test_case(edit("", Some("{"), Some("}"), true), "cannot be combined"; "replace all with region")]
     #[test_case(edit("", Some("{"), None, false), "must be given together"; "start without end")]
+    #[test_case(edit("foo", Some("{"), Some(""), false), "must be given together"; "start with empty end")]
     fn rejects_ambiguous_missing_and_mixed_forms(case: EditReplacement, expected: &str) {
         let content = "foo foo {}";
         let err = locate_edit(content, &case, "\n").unwrap_err();

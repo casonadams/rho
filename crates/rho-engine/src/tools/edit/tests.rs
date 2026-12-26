@@ -101,6 +101,21 @@ async fn test_edit_failures_leave_file_unchanged(initial: &str, old_text: &str, 
     assert_eq!(read_disk(&file).await, initial);
 }
 
+#[test_case(serde_json::json!({"oldText": "before", "newText": "after", "startText": "", "endText": "", "replaceAll": false}), "after end\n"; "empty unused anchors")]
+#[test_case(serde_json::json!({"oldText": "", "newText": "after", "startText": "before", "endText": " end", "replaceAll": false}), "after\n"; "empty unused old text")]
+#[tokio::test]
+async fn edit_accepts_inactive_optional_fields(replacement: serde_json::Value, expected: &str) {
+    let dir = fixture("inactive_fields");
+    let file = dir.join("sample.txt");
+    tokio::fs::write(&file, "before end\n").await.unwrap();
+    let args = serde_json::from_value(serde_json::json!({"path": file, "edits": [replacement]})).unwrap();
+
+    let result = EditTool::new(&dir).execute(args).await.unwrap();
+
+    assert!(!result.is_error, "{}", result.content);
+    assert_eq!(read_disk(&file).await, expected);
+}
+
 #[tokio::test]
 async fn region_and_replace_all_edits_apply_in_order() {
     let dir = fixture("forms");

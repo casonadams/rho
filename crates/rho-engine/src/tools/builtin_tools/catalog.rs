@@ -81,10 +81,10 @@ pub(crate) static PROMPT_EDIT: &str = "\
 Edit an existing file with exact text replacements.
 
 Usage:
-- Each edits[] entry is one of:
-  - {oldText, newText}: oldText must match exactly once, whitespace included; keep it as small as possible while unique.
-  - {oldText, newText, replaceAll: true}: replace every occurrence, e.g. a rename.
-  - {startText, endText, newText}: replace from startText through the first endText after it, inclusive; use it to rewrite or delete a block without copying it.
+- Use one selector per edits[] entry (omit unused fields):
+  - Exact text: {oldText, newText}. oldText must match exactly once. Add replaceAll: true to replace every occurrence.
+  - Region: {startText, endText, newText}. Replace from the unique startText through the first endText after it, inclusive.
+- Empty anchor strings count as omitted. To delete a match, use newText: \"\".
 - Entries apply in order, each against the previous result. If any fails, nothing is written; fix it and resend them all.
 - Put all changes to one file in one call, merging changes to the same lines into one entry; edit other files with separate calls in the same response.
 - The result shows each changed region numbered like read, so there is no need to re-read. With a language server it also lists diagnostics: fix errors you introduced, but expect transient ones mid-change. Line endings are preserved.";

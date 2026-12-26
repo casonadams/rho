@@ -29,19 +29,19 @@ impl BashArgs {
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize, schemars::JsonSchema)]
 pub struct EditReplacement {
-    /// Exact text to replace; must match exactly once unless replaceAll is true. Omit when using startText/endText
+    /// Exact text to replace. Use this or the two region anchors, not both.
     #[serde(rename = "oldText", default, skip_serializing_if = "String::is_empty")]
     pub old_text: String,
     /// Replacement text
     #[serde(rename = "newText")]
     pub new_text: String,
-    /// Replace a whole region instead of oldText: exact text where the region starts (must match exactly once)
+    /// Unique start of a region. Supply both anchors or omit both; empty anchors count as omitted.
     #[serde(rename = "startText", default, skip_serializing_if = "Option::is_none")]
     pub start_text: Option<String>,
     /// Exact text where the region ends; the first match after startText closes the region (both anchors are replaced)
     #[serde(rename = "endText", default, skip_serializing_if = "Option::is_none")]
     pub end_text: Option<String>,
-    /// Replace every occurrence of oldText instead of requiring a unique match (default: false)
+    /// Only with oldText: true replaces every occurrence instead of requiring a unique match.
     #[serde(rename = "replaceAll", default, skip_serializing_if = "Option::is_none")]
     pub replace_all: Option<bool>,
 }
