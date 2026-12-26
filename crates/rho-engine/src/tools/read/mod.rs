@@ -163,6 +163,7 @@ impl ReadTool {
             return Ok(ToolResult::error("Empty file path provided for read tool"));
         }
 
+        args.symbol = args.symbol.filter(|symbol| !symbol.trim().is_empty());
         if args.symbol.is_some() && (args.offset.is_some() || args.limit.is_some()) {
             return Ok(ToolResult::error(
                 "symbol cannot be combined with offset or limit; pass one or the other",

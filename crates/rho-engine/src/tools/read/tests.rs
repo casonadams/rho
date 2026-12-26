@@ -470,6 +470,25 @@ async fn a_large_text_files_oversized_line_and_end_are_reported() {
     assert_eq!(beyond.content, "Offset 303 is beyond end of file (301 lines total)");
 }
 
+#[test_case(""; "empty")]
+#[test_case(" \t"; "whitespace only")]
+#[tokio::test]
+async fn blank_symbol_reads_the_requested_line_range(symbol: &str) {
+    let dir = crate::test_support::TestDir::new();
+    std::fs::write(dir.join("a.rs"), "first\nsecond\n").unwrap();
+    let result = ReadTool::new(&dir)
+        .execute(ReadArgs {
+            path: "a.rs".into(),
+            offset: Some(2),
+            limit: Some(1),
+            symbol: Some(symbol.into()),
+        })
+        .await
+        .unwrap();
+    assert!(!result.is_error, "{}", result.content);
+    assert_eq!(result.content, "  2\tsecond\n");
+}
+
 #[test_case(Some(2), None; "with offset")]
 #[test_case(None, Some(5); "with limit")]
 #[tokio::test]

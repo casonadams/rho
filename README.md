@@ -58,7 +58,8 @@ resume the exact session of each pane with `rho --resume <id>`.
 
 - **`read`**: Read file contents with line numbering, offset, and limit
   safeguards. Supports image sniffing and downscaling. `symbol` reads just one
-  function, type, or method, located by the file's language server.
+  function, type, or method, located by the file's language server. A nonblank
+  `symbol` cannot be combined with `offset` or `limit`; blank symbols are ignored.
 - **`write`**: Create or overwrite files, automatically creating missing parent
   directories.
 - **`edit`**: Apply exact text replacements to files. Use `oldText` and `newText` (with optional `replaceAll: true`), or `startText`, `endText`, and `newText` for a whole block. Omit unused fields; empty anchors also count as omitted. The result lists each changed region, numbered like `read`.

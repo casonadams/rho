@@ -67,7 +67,8 @@ Read a text file with line numbers, or attach an image.
 
 Usage:
 - Each line starts with its number and a tab; that prefix is not file content, so never copy it into edit oldText.
-- Output stops at 2000 lines or 50KB with a `Use offset=N to continue.` note. For large files read a range with offset and limit, or one function or type with symbol.
+- Output stops at 2000 lines or 50KB with a `Use offset=N to continue.` note.
+- Use offset and limit for a line range, or symbol alone for a function or type. Blank symbols count as omitted.
 - Images (png, jpeg, gif, webp, bmp) are attached; other binary files return a placeholder. Use fd, not read, to list a directory.";
 
 pub(crate) static PROMPT_WRITE: &str = "\

@@ -101,18 +101,13 @@ pub fn classify_read_path(args: &serde_json::Value) -> Option<ReadClassification
 pub fn read_summary_parts(args: &serde_json::Value) -> (String, Option<String>) {
     let raw = crate::args::target_path(args).unwrap_or("");
     let path = to_relative_path(raw);
-    if args.get("offset").is_none() && args.get("limit").is_none() {
+    let offset = args.get("offset").and_then(serde_json::Value::as_u64);
+    let limit = args.get("limit").and_then(serde_json::Value::as_u64);
+    if offset.is_none() && limit.is_none() {
         return (path, None);
     }
-    let start = args
-        .get("offset")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(1)
-        .max(1);
-    let limit = args
-        .get("limit")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(DEFAULT_READ_LIMIT as u64);
+    let start = offset.unwrap_or(1).max(1);
+    let limit = limit.unwrap_or(DEFAULT_READ_LIMIT as u64);
     let end = start.saturating_add(limit.saturating_sub(1));
     (path, Some(format!(":{start}-{end}")))
 }
@@ -151,11 +146,13 @@ pub fn format_bash_full_summary(args: &serde_json::Value) -> String {
 fn format_read_summary(args: &serde_json::Value) -> String {
     if let Some(ReadClassification::Skill { name }) = classify_read_path(args) {
         format!("[skill] {name}")
-    } else if let Some(symbol) = str_arg(args, "symbol") {
-        format!("{} symbol={symbol}", read_summary_parts(args).0)
     } else {
         let (path, range) = read_summary_parts(args);
-        format!("{path}{}", range.unwrap_or_default())
+        let range = range.unwrap_or_default();
+        match str_arg(args, "symbol").filter(|symbol| !symbol.trim().is_empty()) {
+            Some(symbol) => format!("{path}{range} symbol={symbol}"),
+            None => format!("{path}{range}"),
+        }
     }
 }
 

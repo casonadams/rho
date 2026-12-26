@@ -315,8 +315,32 @@ fn format_tool_args_summary_names_undo_lsp_memory_and_symbol_reads() {
     assert_eq!(
         summary(
             "read",
-            serde_json::json!({ "path": "src/a.rs", "symbol": "Config::load", "offset": 5 })
+            serde_json::json!({ "path": "src/a.rs", "symbol": "Config::load", "offset": null, "limit": null })
         ),
         "src/a.rs symbol=Config::load"
     );
+}
+
+#[test]
+fn read_summary_shows_line_range_and_nonblank_symbol_when_both_are_supplied() {
+    assert_eq!(
+        format_tool_args_summary(
+            "read",
+            &serde_json::json!({ "path": "src/a.rs", "symbol": "Config::load", "offset": 5, "limit": 5 })
+        ),
+        "src/a.rs:5-9 symbol=Config::load"
+    );
+}
+
+#[test]
+fn read_summary_treats_blank_symbols_as_omitted() {
+    for symbol in ["", " \t"] {
+        assert_eq!(
+            format_tool_args_summary(
+                "read",
+                &serde_json::json!({ "path": "src/a.rs", "symbol": symbol, "offset": 5, "limit": 5 })
+            ),
+            "src/a.rs:5-9"
+        );
+    }
 }

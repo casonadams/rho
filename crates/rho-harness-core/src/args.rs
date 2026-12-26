@@ -98,7 +98,7 @@ pub struct ReadArgs {
     pub offset: Option<usize>,
     /// Maximum number of lines to read (default: 2000)
     pub limit: Option<usize>,
-    /// Read only this symbol's lines, found by the file's language server (e.g. 'parse', 'Config.load', 'Config::load'); offset and limit are ignored
+    /// Read only this symbol's lines via the language server (e.g. 'parse', 'Config::load'). Blank values count as omitted; a nonblank symbol cannot be combined with offset or limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub symbol: Option<String>,
 }
