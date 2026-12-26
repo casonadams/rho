@@ -110,9 +110,10 @@ fn open_session(path: &Path, session_id: &str, resume: bool) -> Result<Arc<lock:
     }
 }
 
-fn record_cwd_if_present(sessions_dir: &Path, session_id: &str) {
-    if let Ok(cwd) = std::env::current_dir()
-        && let Err(error) = SessionManager::record_session_for_cwd(sessions_dir, &cwd, session_id)
+fn record_cwd_if_present(sessions_dir: &Path, session_id: &str, workspace: Option<&Path>) {
+    let process_cwd = workspace.is_none().then(|| std::env::current_dir().ok()).flatten();
+    if let Some(cwd) = workspace.or(process_cwd.as_deref())
+        && let Err(error) = SessionManager::record_session_for_cwd(sessions_dir, cwd, session_id)
     {
         tracing::warn!(session_id, cwd = %cwd.display(), %error, "could not index session by working directory");
     }
@@ -134,11 +135,20 @@ impl SessionManager {
     }
 
     pub fn new_with_secrets(sessions_dir: &Path, resume_id: Option<&str>, secrets: Vec<String>) -> Result<Self> {
+        Self::open(sessions_dir, resume_id, secrets, None)
+    }
+
+    fn open(
+        sessions_dir: &Path,
+        resume_id: Option<&str>,
+        secrets: Vec<String>,
+        workspace: Option<&Path>,
+    ) -> Result<Self> {
         std::fs::create_dir_all(sessions_dir)?;
         set_private_directory_permissions(sessions_dir)?;
         let (session_id, file_path) = session_paths(sessions_dir, resume_id)?;
         let session_lock = open_session(&file_path, &session_id, resume_id.is_some())?;
-        record_cwd_if_present(sessions_dir, &session_id);
+        record_cwd_if_present(sessions_dir, &session_id, workspace);
         Ok(Self::assemble(session_id, file_path, secrets, session_lock))
     }
 
@@ -147,9 +157,19 @@ impl SessionManager {
         resume_id: Option<&str>,
         secrets: Vec<String>,
     ) -> Result<Self> {
+        Self::new_in_workspace_async(sessions_dir, resume_id, secrets, None).await
+    }
+
+    pub async fn new_in_workspace_async(
+        sessions_dir: &Path,
+        resume_id: Option<&str>,
+        secrets: Vec<String>,
+        workspace: Option<&Path>,
+    ) -> Result<Self> {
         let sessions_dir = sessions_dir.to_path_buf();
         let resume_id = resume_id.map(str::to_owned);
-        run_blocking(move || Self::new_with_secrets(&sessions_dir, resume_id.as_deref(), secrets)).await
+        let workspace = workspace.map(Path::to_path_buf);
+        run_blocking(move || Self::open(&sessions_dir, resume_id.as_deref(), secrets, workspace.as_deref())).await
     }
 
     fn assemble(

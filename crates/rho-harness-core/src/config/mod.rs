@@ -32,6 +32,13 @@ use types::FileConfig;
 
 impl Config {
     pub fn load(cli: Option<&cli::Cli>) -> Result<Self> {
+        let cwd = std::env::current_dir()
+            .ok()
+            .filter(|path| *path != types::dirs_fallback());
+        Self::load_for_workspace(cli, cwd.as_deref())
+    }
+
+    pub fn load_for_workspace(cli: Option<&cli::Cli>, workspace: Option<&Path>) -> Result<Self> {
         let mut config = Config::default();
         let env_file = config.config_dir.join(".env");
         match dotenvy::from_path(&env_file) {
@@ -61,11 +68,9 @@ impl Config {
             Err(e) => config.config_warnings.push(format!("Ignoring global MCP config: {e}")),
         }
 
-        if let Ok(cwd) = std::env::current_dir()
-            && cwd != types::dirs_fallback()
-        {
-            merge_project_config(&mut config, &cwd);
-            merge_project_mcp(&mut config, &cwd);
+        if let Some(workspace) = workspace {
+            merge_project_config(&mut config, workspace);
+            merge_project_mcp(&mut config, workspace);
         }
 
         merge::apply_env_overrides(&mut config)?;

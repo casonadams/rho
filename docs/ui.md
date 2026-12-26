@@ -6,6 +6,37 @@ universal native theme that adopts your terminal's own palette.
 
 ---
 
+## Editor Integration (ACP)
+
+Run `rho --mode acp` as a stdio [Agent Client Protocol](https://agentclientprotocol.com/protocol/v1/overview.md)
+v1 agent. In [Zed](https://zed.dev/docs/ai/external-agents#custom-agents), add this to `settings.json`,
+then select `rho` when starting an external agent thread:
+
+```json
+{
+  "agent_servers": {
+    "rho": {
+      "type": "custom",
+      "command": "rho",
+      "args": ["--mode", "acp"]
+    }
+  }
+}
+```
+
+Use an absolute path to `rho` if the editor does not inherit your `PATH`. Set rho's default model
+with `rho config model <provider>/<model>` (or add `--model` and the model name to `args`), and
+configure provider credentials in rho before opening a thread. The editor's model and credentials
+are not used. Each new session uses the workspace directory supplied by the editor, including its
+rho project configuration.
+
+ACP mode supports text prompts, resource links, streamed replies, tool updates, and cancellation.
+It uses rho's [headless permissions](permissions.md): calls that need an interactive approval are
+denied, not automatically approved. Editors can forward stdio MCP servers; only connect editors
+you trust, as this lets them specify local executables to launch. Rho's own configured MCP servers
+continue to work. Session loading from the editor, in-editor sign-in and model switching, and image
+or audio prompts are not supported.
+
 ## The Interactive Editor & Status Footer
 
 When running in an interactive terminal, `rho` displays a pinned two-line

@@ -62,6 +62,8 @@ pub(crate) async fn build_engine(
         .unwrap()
 }
 
+#[path = "acp_stdio.rs"]
+mod acp_stdio;
 #[path = "custom_provider.rs"]
 mod custom_provider;
 #[path = "eval.rs"]

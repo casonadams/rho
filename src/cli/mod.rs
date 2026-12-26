@@ -1,6 +1,7 @@
 //! CLI subcommand routing: `run`/`auth`/`mcp`/`update`/`rpc` dispatch, credential
 //! flows, self-update, and process cleanup guards.
 
+mod acp;
 pub mod auth;
 mod commands;
 mod exit;
@@ -92,6 +93,11 @@ pub async fn run_cli() -> CliResult {
     exit::install_exit_handlers()?;
 
     let cli = <Cli as clap::Parser>::parse();
+    if cli.mode == "acp" && cli.command.is_none() {
+        let result = acp::run_stdio(cli).await;
+        rho_engine::worktree::settle_abandoned().await;
+        return result.map_err(Into::into);
+    }
     let config = Config::load(Some(&cli))?;
     for warning in &config.config_warnings {
         eprintln!("Warning: {warning}");

@@ -64,8 +64,8 @@ const FEATURES: [Feature; 6] = [
         doc: Doc::Configuration,
     },
     Feature {
-        title: "A terminal UI that keeps up",
-        body: "Streaming output, stable scrollback, live cost and context gauges, and your terminal's own colors.",
+        title: "Terminal and editor integration",
+        body: "Use rho's streaming terminal UI or run it from Zed and other ACP editors with rho --mode acp.",
         doc: Doc::Ui,
     },
 ];

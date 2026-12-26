@@ -86,8 +86,8 @@ pub struct Cli {
     #[arg(short = 'r', long = "resume-picker", default_value_t = false)]
     pub resume_picker: bool,
 
-    /// Execution mode: interactive, rpc, or json
-    #[arg(long = "mode", default_value = "interactive", value_parser = ["interactive", "rpc", "json"])]
+    /// Execution mode: interactive, rpc, json, or acp
+    #[arg(long = "mode", default_value = "interactive", value_parser = ["interactive", "rpc", "json", "acp"])]
     pub mode: String,
 
     /// Trailing prompt messages or files to run

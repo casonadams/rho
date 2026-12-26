@@ -31,6 +31,9 @@ rho --resume <SESSION_ID>
 rho --resume-picker
 ```
 
+For Zed and other Agent Client Protocol editors, launch rho with
+`rho --mode acp`. See [editor setup and limits](docs/ui.md#editor-integration-acp).
+
 When a session that has content ends, rho prints `Resume this session:` followed by
 `rho --resume <SESSION_ID>` on its own line to stderr. In `/resume` and `--resume-picker`, each row is titled by the session name (see `/name`) or its first message,
 with the age, turn count and session ID beside it.
