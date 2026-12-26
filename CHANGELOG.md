@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.19.0](https://github.com/casonadams/rho/compare/v0.18.1...v0.19.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* **provider:** remove Google Antigravity
+
+### Features
+
+* **cli:** support Agent Client Protocol over stdio ([7dfe369](https://github.com/casonadams/rho/commit/7dfe36957d20ddbb30e53efd84711f2a528dd4fc))
+* **config:** support per-provider context windows ([e5ecb42](https://github.com/casonadams/rho/commit/e5ecb42642ff7e9f57fee84440a7d2ca71433148))
+* **provider:** remove Google Antigravity ([041ae62](https://github.com/casonadams/rho/commit/041ae6213e68682ce6c5381c1d7381b56f1772fe))
+
+
+### Bug Fixes
+
+* **edit:** treat empty region anchors as omitted ([7901060](https://github.com/casonadams/rho/commit/7901060c7ca49ee795adcb9f26e4286a561a7a27))
+* **local:** detect llama.cpp context windows ([514c330](https://github.com/casonadams/rho/commit/514c330777e6004f92466dd59ee7be41dc195ded))
+* **read:** treat blank symbols as omitted ([3334691](https://github.com/casonadams/rho/commit/3334691aff704b3065ad2388fedb7a7da39b7fdd))
+* **www:** remove vulnerable RSA dependency ([390efde](https://github.com/casonadams/rho/commit/390efde8c2f86fbaecdf5c3ea3adf3485e5a52f0))
+
 ## [0.18.1](https://github.com/casonadams/rho/compare/v0.18.0...v0.18.1) (2026-12-05)
 
 
